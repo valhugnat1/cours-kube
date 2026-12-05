@@ -1,0 +1,87 @@
+---
+titre: "Empiler les values : du général au particulier"
+etape: 8
+ordre: 3
+objectif: "Donner l'ordre de précédence des values, prévoir une fusion, et organiser les fichiers en socle, briques, client et expérimental."
+commandes:
+  - c: "helm template platform ./platform -f base.yaml -f prod.yaml --debug"
+    d: "les values fusionnées, affichées en tête du rendu"
+  - c: "helm get values platform -n platform"
+    d: "les values fournies à la release en place"
+quiz:
+  - q: "`base.yaml` pose `tolerations: [gpu]`, puis `client.yaml` pose `tolerations: [spot]`. Les pods d'inférence ne vont plus sur les nœuds GPU. Pourquoi ?"
+    choix:
+      - "Les tolerations ne se cumulent pas sur un même pod"
+      - "Une liste est remplacée, pas fusionnée : il ne reste que spot"
+      - "Le dernier fichier est ignoré quand il contient une liste"
+    bonne: 1
+    explication: "Les dictionnaires se fusionnent, les listes se remplacent en entier. client.yaml doit réécrire la liste complète : gpu et spot."
+  - q: "`-f a.yaml -f b.yaml --set api.replicaCount=1`. a.yaml dit 2, b.yaml dit 4. Combien de réplicas ?"
+    choix:
+      - "1 : --set passe après tous les fichiers"
+      - "4 : le dernier fichier gagne"
+      - "2 : le premier fichier fait foi"
+    bonne: 0
+    explication: "Ordre : défauts des sous-charts, values du parapluie, fichiers -f dans l'ordre, puis --set. Le dernier gagne."
+  - q: "`common.yaml` du client pose une annotation dont tu ne veux pas en prod. Comment l'enlever dans `prod.yaml` ?"
+    choix:
+      - "Supprimer la ligne dans prod.yaml suffit"
+      - "Mettre l'annotation à une chaîne vide"
+      - "Mettre la clé à `null` : c'est ce qui l'efface"
+    bonne: 2
+    explication: "Un fichier plus haut ne peut pas « oublier » une clé posée plus bas. `null` l'efface. Une chaîne vide laisserait une annotation vide."
+  - q: "Tu trouves `debug.yaml` dans la CI d'un client depuis six mois. Personne ne sait s'il sert. Qu'aurait dû être ce fichier ?"
+    choix:
+      - "Une brique réutilisable, partagée entre clients"
+      - "Un fichier expérimental daté et nommé, supprimé ou promu une fois l'essai fini"
+      - "Une partie du socle versionné"
+    bonne: 1
+    explication: "Un fichier expérimental est daté, porte son auteur et sa raison, et ne vit pas en CI. Sinon il devient une strate que plus personne n'ose toucher."
+---
+
+<Idee>
+Les values s'**empilent** : défauts des sous-charts, puis du parapluie, puis chaque fichier `-f` dans l'ordre, puis `--set`. **Le dernier gagne**. Les dictionnaires se fusionnent, les **listes se remplacent** en entier.
+</Idee>
+
+<Analogie>
+La **carte de base** du traiteur, puis l'adaptation à **la salle**, puis les demandes **du client**, puis le mot griffonné **de dernière minute** : chaque couche corrige la précédente. Mais la liste des allergènes du client **remplace** celle de base, elle ne s'y ajoute pas.
+</Analogie>
+
+```mermaid
+flowchart TD
+  %% scene: Le socle :: Les réglages du produit pour une version du chart. Il porte la version : monter en 3.9, c'est écrire base/3.9. :: B
+  %% scene: Les briques :: Une brique par dimension d'environnement : le cloud, le GPU, l'air-gapped. On les combine. :: B>P, P
+  %% scene: Le client :: Ce qui est vrai pour tous ses environnements (domaine, IdP), puis ce qui diffère en prod. Rien d'autre. :: P>C, C, C>E, E
+  %% scene: Dernière minute :: `--set` passe après tous les fichiers. Pour un tag en debug, à reporter dans un fichier ensuite. :: E>S, S
+  %% scene: Le résultat :: Le chart reçoit l'arbre fusionné. `helm template --debug` l'affiche en tête. :: S>R, R
+  B["<b>values/base/3.8.yaml</b><br/>socle versionné"]:::regle --> P["<b>platform/gke.yaml, gpu.yaml</b><br/>une brique par dimension"]:::regle
+  P --> C["<b>clients/acme/common.yaml</b><br/>domaine, IdP, registre"]:::regle
+  C --> E["<b>clients/acme/prod.yaml</b><br/>ce qui diffère en prod"]:::regle
+  E --> S["<b>--set api.image.tag=2.11.1</b><br/>debug, éphémère"]:::ext
+  S --> R["<b>Values fusionnées</b><br/>le dernier gagne"]:::cible
+```
+
+## Fusionner : trois cas
+
+| Plus bas | Plus haut | Résultat |
+|---|---|---|
+| `requests: cpu 500m, memory 1Gi` | `memory: 2Gi` | ✔ cpu 500m et 2Gi |
+| `tolerations: [gpu]` | `tolerations: [spot]` | ✘ spot seul |
+| `annotations.foo: x` | `annotations.foo: null` | ✔ clé effacée |
+
+## La discipline des fichiers
+
+- **Socle** : les réglages du produit, un par version de chart.
+- **Brique** : une seule dimension. Si tu écris `gke-gpu-airgap.yaml`, la découpe est perdue.
+- **Client** : seulement ce qui diffère des briques.
+- **Expérimental** : daté, nommé, jamais en CI, supprimé ou promu.
+
+L'appel complet, fichiers dans l'ordre, est un **script versionné** (helmfile, ArgoCD), jamais une commande copiée d'un wiki.
+
+<Piege>
+`--set` sur une liste ne fusionne pas : il remplace l'élément à l'index donné, souvent incomplet. Toute liste, toute annotation passe par un fichier `-f`.
+</Piege>
+
+<Retenir>
+Du général au particulier, le dernier gagne. Les listes se réécrivent en entier, `null` efface. Un client est une combinaison de briques, plus ce qui lui est propre.
+</Retenir>

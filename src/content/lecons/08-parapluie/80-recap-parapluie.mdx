@@ -1,0 +1,79 @@
+---
+titre: "Récap : un menu de charts et une pile de values"
+etape: 8
+ordre: 80
+type: recap
+objectif: "Revoir toute l'étape sur un schéma : dépendances, pile de values, fusion, global, sous-charts et vérification avant installation."
+---
+
+Toute l'étape suit **une installation de parapluie**. Des fichiers de values s'empilent, se fusionnent en un arbre, l'arbre se découpe entre les sous-charts, et l'on regarde le résultat avant de l'envoyer au cluster.
+
+Regarde les couleurs : tout ce que tu écris est **violet** (Chart.yaml, socle, briques, fichiers client) ; **Helm fusionne et rend** (ambre). La règle est mécanique : si le résultat surprend, c'est la pile qu'il faut relire. Lance le pas à pas avec ▶.
+
+```mermaid
+flowchart TD
+  %% scene: Le menu :: Le Chart.yaml du parapluie déclare ses sous-charts, figés par le Chart.lock. Chacun a sa condition. :: LOCK
+  %% scene: Le socle et les briques :: Le socle porte la version du chart. Chaque brique répond à une seule dimension : le cloud, le GPU, l'air-gapped. :: BASE, BASE>BRI, BRI
+  %% scene: Le client :: Son fichier ne contient que ce qui diffère des briques : domaine, IdP, tailles, puis l'environnement. :: BRI>CLI, CLI
+  %% scene: Dernière minute :: `--set` passe en dernier. Pour un scalaire, en debug. Jamais pour une liste. :: CLI>SET, SET
+  %% scene: La fusion :: Le dernier gagne. Les dictionnaires se fusionnent, les listes se remplacent, `null` efface. :: SET>FUS, FUS
+  %% scene: Le partage :: Chaque sous-chart reçoit sa clé. `global` est vu par tous : registre, domaine, StorageClass. :: FUS>GLB, GLB, FUS>API, API, GLB>API
+  %% scene: Retiré :: `worker.enabled: false` : la condition retire le sous-chart du rendu. Sans un mot dans `helm template`. :: LOCK>WRK, WRK
+  %% scene: L'intérimaire :: Un sous-chart tiers ignore `global.imageRegistry` : son image reste sur docker.io. Il faut le régler clé par clé. :: !TIERS, !GLB>TIERS
+  %% scene: Voir avant :: `helm template` avec la pile complète, puis `--dry-run=server` pour la validation du cluster. :: API>TPL, TPL
+  %% scene: Le diff :: `helm diff` compare avec la release en place et montre les −, dont le worker retiré. :: TPL>DIFF, DIFF
+  %% scene: L'installation :: En connaissance de cause, une seule release pour tout le parapluie. :: DIFF>CL, CL
+  LOCK["<b>Chart.yaml + Chart.lock</b><br/>platform 3.8.0"]:::regle
+  BASE["<b>base/3.8.yaml</b><br/>socle"]:::regle --> BRI["<b>gke.yaml, gpu.yaml</b><br/>briques"]:::regle
+  BRI --> CLI["<b>acme/common, acme/prod</b><br/>client"]:::regle
+  CLI --> SET["<b>--set image.tag</b><br/>dernière minute"]:::ext
+  SET --> FUS["<b>Fusion</b><br/>le dernier gagne"]:::moteur
+  LOCK ~~~ BASE
+  FUS --> GLB["<b>global:</b><br/>registre, domaine"]:::regle
+  FUS --> API["<b>Sous-chart api</b><br/>sa clé + global"]:::cible
+  GLB --> API
+  LOCK -.->|"condition fausse"| WRK["<b>worker</b><br/>enabled: false"]
+  GLB -.->|"ignoré"| TIERS["<b>Sous-chart tiers</b><br/>image docker.io ✘"]:::ko
+  API --> TPL["<b>template, dry-run=server</b><br/>pile complète"]:::moteur
+  TPL --> DIFF["<b>helm diff</b><br/>les + et les −"]:::moteur
+  DIFF --> CL["<b>Cluster du client</b><br/>une release"]:::cible
+```
+
+## Ce que tu sais faire maintenant
+
+- **Lire les dépendances** d'un parapluie, activer ou retirer un composant. [Leçon 1](/l/08-parapluie/01-parapluie-dependances/)
+- **Dire quelle value chaque sous-chart voit**, et quoi mettre dans `global`. [Leçon 2](/l/08-parapluie/02-sa-cle-plus-global/)
+- **Prévoir une fusion** et organiser socle, briques, client, expérimental. [Leçon 3](/l/08-parapluie/03-empiler-les-values/)
+- **Vérifier avant d'installer**, en connaissant les angles morts de chaque outil. [Leçon 4](/l/08-parapluie/04-voir-avant-installer/)
+
+## Les mots de l'étape
+
+| Mot | En une phrase | Chez le traiteur |
+|---|---|---|
+| Chart parapluie | Un chart qui installe d'autres charts en une release. | Le menu |
+| Dépendance | Un sous-chart déclaré dans `Chart.yaml`. | Une recette du menu |
+| `condition` | La value qui active ou retire un sous-chart. | Retirer le dessert |
+| `alias` | Le même chart installé une seconde fois sous un autre nom. | Le même plat sous deux noms |
+| `Chart.lock` | Les versions exactes résolues des sous-charts. | La liste des fiches agrafée au menu |
+| Library chart | Un chart qui ne rend rien et fournit des templates partagés. | Le cahier des sous-recettes |
+| `global` | La seule clé de values vue par tous les sous-charts. | Le tableau en cuisine |
+| Précédence | L'ordre d'empilement : le dernier gagne. | Base, salle, client, dernière minute |
+| Socle, brique | Les réglages d'une version, ceux d'une dimension. | La carte de base, l'adaptation à la salle |
+| `helm template` | Le rendu hors cluster. | Le dressage à blanc |
+| `--dry-run=server` | Le rendu validé par l'API, sans rien écrire. | La répétition sur place |
+| `helm diff` | La différence avec la release en place. | Comparer avec le service en cours |
+
+## Où tu en es dans la partie B
+
+```mermaid
+flowchart TD
+  E7["<b>✓ Étape 7</b><br/>Helm fondamentaux"]:::cible --> E8["<b>✓ Étape 8</b><br/>chart parapluie, values"]:::cible
+  E8 --> E9["<b>Étape 9</b><br/>CRDs, opérateurs, versions"]
+  E9 --> E10["<b>Étape 10</b><br/>multi-environnement"]
+```
+
+Tu sais assembler et régler un parapluie. L'étape 9 s'attaque à ce que Helm gère mal : les types d'objets ajoutés par les opérateurs (CRDs), et les versions qui doivent rester d'accord entre elles.
+
+<Retenir>
+Un parapluie est un menu de charts, réglé par une pile de fichiers. Chaque sous-chart voit sa clé et `global`, le dernier fichier gagne, les listes se réécrivent. On rend avec la pile complète et on lit les − du diff avant d'installer.
+</Retenir>

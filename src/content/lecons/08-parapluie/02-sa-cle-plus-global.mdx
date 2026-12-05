@@ -1,0 +1,85 @@
+---
+titre: "Chaque sous-chart ne voit que sa clé, plus global"
+etape: 8
+ordre: 2
+objectif: "Dire quelle value chaque sous-chart reçoit, ce qui va dans global, et que faire d'un sous-chart tiers qui ignore global."
+commandes:
+  - c: "helm get values platform -n platform --all"
+    d: "toutes les values de la release, défauts compris"
+  - c: "helm template platform ./platform -f prod.yaml | grep 'image:'"
+    d: "vérifier d'où viennent toutes les images"
+quiz:
+  - q: "Dans le parapluie, tu écris `postgresql.host: db` et le template du sous-chart api lit `.Values.postgresql.host`. Il est vide. Pourquoi ?"
+    choix:
+      - "Le sous-chart postgresql n'est pas encore installé"
+      - "api ne voit que la clé `api:`. Il faut mettre la valeur sous `api:` ou dans `global`"
+      - "Les values sont lues après le rendu"
+    bonne: 1
+    explication: "Chaque sous-chart reçoit seulement sa sous-clé, plus global. La clé postgresql est invisible depuis api."
+  - q: "Client air-gapped : `global.imageRegistry` pointe vers son miroir, mais un pod tire encore `docker.io/bitnami/redis` et reste en ImagePullBackOff. Cause probable ?"
+    choix:
+      - "Le miroir est vide"
+      - "Le nœud n'a pas la CA du miroir"
+      - "Un sous-chart tiers ignore global : il faut surcharger son `image.repository`"
+    bonne: 2
+    explication: "L'image affiche encore docker.io : le registre n'a pas été appliqué au rendu. C'est le sous-chart qui ne lit pas global, pas le miroir."
+  - q: "Le domaine du client sert à 12 sous-charts (ingress, callbacks OAuth, CORS). Où le mets-tu ?"
+    choix:
+      - "Dans `global.domain`, visible par tous les sous-charts"
+      - "Douze fois, une sous chaque clé de sous-chart"
+      - "Dans un `--set` au moment de l'install"
+    bonne: 0
+    explication: "global est la seule clé que tous les sous-charts voient. Répéter douze fois, c'est douze occasions d'oublier une mise à jour."
+---
+
+<Idee>
+Dans les values du parapluie, la clé `api:` est donnée au sous-chart api, et à lui seul. La clé `global:` est la seule que **tous** voient : domaine, registre d'images, StorageClass.
+</Idee>
+
+<Analogie>
+Chaque **poste de cuisine** reçoit sa fiche : la pâtisserie ne lit que la partie dessert. Le **tableau en cuisine** (nombre de couverts, allergies, nom de la salle) est vu par tous : c'est `global`. Le cuisinier intérimaire qui ne regarde jamais le tableau, c'est le sous-chart tiers qui ignore `global`.
+</Analogie>
+
+```mermaid
+flowchart TD
+  %% scene: Sa clé :: Tout ce qui est sous `api:` devient le `.Values` du sous-chart api. Il ne voit rien d'autre. :: A, A>SA, SA
+  %% scene: Le tableau :: `global` est vu par tous les sous-charts, à tous les niveaux : registre, domaine, StorageClass. :: G, G>SA, G>SD, SD
+  %% scene: L'intérimaire :: Un sous-chart tiers qui ignore `global.imageRegistry` garde son image sur docker.io. :: !T, !G>T
+  %% scene: Bloqué :: Chez un client air-gapped, l'image est introuvable : ImagePullBackOff. On surcharge son `image.repository` à la main. :: !T>KO, !KO
+  G["<b>global:</b><br/>imageRegistry: miroir"]:::regle
+  A["<b>api:</b><br/>replicaCount: 3"]:::regle --> SA["<b>Sous-chart api</b><br/>replicas 3, image du miroir"]:::cible
+  G --> SA
+  G --> SD["<b>Sous-chart db</b><br/>image du miroir ✔"]:::cible
+  SD ~~~ T
+  G -.->|"ignoré"| T["<b>Sous-chart tiers</b><br/>ne lit pas global"]:::moteur
+  T --> KO["<b>docker.io/…/redis</b><br/>ImagePullBackOff ✘"]:::ko
+```
+
+## Ce que voit le sous-chart api
+
+```yaml
+global:
+  imageRegistry: registry.client.example/mirror
+  storageClass: fast
+api:                  # devient .Values du sous-chart api
+  replicaCount: 3
+postgresql:           # devient .Values du sous-chart postgresql
+  auth:
+    database: platform
+```
+
+| Dans le sous-chart api | Valeur |
+|---|---|
+| `.Values.replicaCount` | ✔ 3 |
+| `.Values.global.storageClass` | ✔ fast |
+| `.Values.postgresql` | ✘ n'existe pas |
+
+Un sous-chart bien écrit lit `global` d'abord, avec repli sur sa value locale. Un sous-chart tiers ne le fait pas toujours : il faut alors le régler clé par clé.
+
+<Piege>
+Les templates nommés, eux, sont partagés par tout l'arbre : deux sous-charts qui définissent `common.labels` s'écrasent sans prévenir. D'où le préfixe par chart (`api.labels`).
+</Piege>
+
+<Retenir>
+Un sous-chart reçoit sa clé et `global`, rien d'autre. Ce qui vaut pour toute la plateforme va dans `global`. Une image qui pointe encore vers docker.io : un sous-chart qui ignore `global`.
+</Retenir>
