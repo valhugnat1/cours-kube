@@ -1,0 +1,79 @@
+---
+titre: "Lab : la visite technique de ton cluster, et un règlement strict"
+etape: 10
+ordre: 90
+type: lab
+duree: 8
+objectif: "Faire la visite technique de ton cluster kind, voir ce qui manque, et adapter un chart à un namespace au règlement strict par une brique."
+---
+
+Sur ton PC, cluster kind `lab`, Helm installé.
+
+## 1. La visite technique
+
+```bash
+kubectl version
+kubectl get nodes -o wide
+kubectl get sc
+kubectl get ingressclass
+kubectl get crd
+kubectl auth can-i --list -n default | head
+```
+
+Note ce qui manque : pas de LoadBalancer, pas de RWX, pas de GPU, sans doute pas d'ingress. C'est ce que tu trouverais sur un kubeadm nu.
+
+## 2. Un LoadBalancer que personne ne fournit
+
+```bash
+kubectl create namespace lab10 && kubens lab10
+kubectl create deploy web --image=nginx:1.27
+kubectl expose deploy web --type=LoadBalancer --port=80
+kubectl get svc web          # EXTERNAL-IP <pending>
+```
+
+Rien ne bougera : personne n'implémente les LoadBalancer ici. Côté client, ça se signale ; côté chart, la brique on-prem passe en NodePort.
+
+## 3. Un règlement strict
+
+```bash
+kubectl label ns lab10 pod-security.kubernetes.io/enforce=restricted
+helm create app
+helm install app ./app --set service.type=NodePort
+kubectl get events --field-selector reason=FailedCreate | tail -2
+```
+
+Le pod est refusé : `violates PodSecurity "restricted"`. Comme OpenShift, la salle impose son règlement.
+
+## 4. La brique qui s'y plie
+
+```bash
+cat > durci.yaml <<'EOF'
+image: { repository: nginxinc/nginx-unprivileged, tag: "1.27" }
+service: { type: NodePort, port: 8080 }
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile: { type: RuntimeDefault }
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities: { drop: [ALL] }
+EOF
+helm upgrade app ./app -f durci.yaml --wait
+kubectl get pods
+```
+
+Le pod passe : même chart, une brique de plus.
+
+## 5. La liste des images
+
+```bash
+helm template app ./app -f durci.yaml | grep 'image:' | sort -u
+```
+
+C'est la liste qu'il faudrait copier chez un client air-gapped, plus celle de ses opérateurs.
+
+## 6. Nettoie
+
+```bash
+kubectl delete namespace lab10
+rm -rf app durci.yaml
+```

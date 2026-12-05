@@ -1,0 +1,79 @@
+---
+titre: "Lab : un parapluie, deux environnements, une liste écrasée"
+etape: 8
+ordre: 90
+type: lab
+duree: 8
+objectif: "Assembler un petit parapluie, empiler des values pour deux environnements, voir une liste remplacée et un composant retiré."
+---
+
+Sur ton PC, cluster kind `lab`, Helm installé. Pas besoin du lab 7.
+
+## 1. Un sous-chart et un parapluie
+
+```bash
+mkdir lab8 && cd lab8
+helm create api
+helm create platform && rm -rf platform/templates/*
+cat >> platform/Chart.yaml <<'EOF'
+dependencies:
+  - name: api
+    version: "0.1.0"
+    repository: "file://../api"
+    condition: api.enabled
+  - name: api
+    alias: worker
+    version: "0.1.0"
+    repository: "file://../api"
+    condition: worker.enabled
+EOF
+helm dependency update ./platform && cat platform/Chart.lock
+```
+
+Un seul chart `api`, déclaré deux fois : `api` et `worker`.
+
+## 2. Ce que rend le parapluie
+
+```bash
+helm template p ./platform | grep -E '^kind:|^  name:'
+```
+
+Chaque objet existe deux fois, préfixé `p-api` et `p-worker`.
+
+## 3. Deux environnements empilés
+
+```bash
+cat > base.yaml <<'EOF'
+api:
+  replicaCount: 1
+  tolerations:
+    - { key: gpu, operator: Exists }
+EOF
+cat > prod.yaml <<'EOF'
+api:
+  replicaCount: 3
+  tolerations:
+    - { key: spot, operator: Exists }
+worker:
+  enabled: false
+EOF
+helm template p ./platform -f base.yaml > preprod.yaml
+helm template p ./platform -f base.yaml -f prod.yaml > prod-rendu.yaml
+diff preprod.yaml prod-rendu.yaml
+```
+
+Lis le diff : replicas 3, la toleration `gpu` **remplacée** par `spot` (une liste ne se fusionne pas), et tout le worker absent, sans avertissement.
+
+## 4. `--set` sur une liste
+
+```bash
+helm template p ./platform -f base.yaml --set 'api.tolerations[1].key=spot' --show-only charts/api/templates/deployment.yaml | grep -A4 tolerations
+```
+
+Un second élément incomplet (`key` sans `operator`) : c'est pour ça que les listes passent par un fichier.
+
+## 5. Nettoie
+
+```bash
+cd .. && rm -rf lab8
+```

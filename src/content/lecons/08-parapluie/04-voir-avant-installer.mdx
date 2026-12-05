@@ -1,0 +1,80 @@
+---
+titre: "Voir avant d'installer : template, dry-run, diff"
+etape: 8
+ordre: 4
+objectif: "Choisir entre helm template, --dry-run=server et helm diff, et connaître ce que chacun ne voit pas."
+commandes:
+  - c: "helm template platform ./platform -f (pile complète) > rendu.yaml"
+    d: "le rendu, hors cluster, avec la pile du client"
+  - c: "helm upgrade --install platform ./platform -f … --dry-run=server"
+    d: "rendu validé par l'API du cluster, sans rien écrire"
+  - c: "helm diff upgrade platform ./platform -f …"
+    d: "ce qui changera, suppressions comprises (plugin)"
+quiz:
+  - q: "`helm template` avec le seul `values.yaml` échoue : `global.domain is required`, dans un sous-chart que tu ne regardais pas. Que fais-tu ?"
+    choix:
+      - "Ajouter `global.domain` dans le chart pour tous les clients"
+      - "Rendre avec la pile complète de fichiers de l'environnement visé"
+      - "Désactiver ce sous-chart pour le rendu"
+    bonne: 1
+    explication: "Beaucoup de sous-charts exigent des global. Un rendu ne vaut que s'il utilise la même pile que l'installation réelle."
+  - q: "Tu passes `db.enabled: false` dans un fichier. `helm template` ne signale rien. Que montrerait `helm diff` ?"
+    choix:
+      - "Le StatefulSet de la base en suppression, avec des −"
+      - "Rien non plus : le diff compare deux rendus"
+      - "Une erreur, car la base contient des données"
+    bonne: 0
+    explication: "helm template ignore l'état de la release : un objet absent du rendu disparaît sans un mot. helm diff compare avec ce qui est déployé et montre les suppressions."
+  - q: "Le chart réutilise un mot de passe existant grâce à `lookup`. `helm template` affiche un mot de passe neuf. Va-t-il changer à l'upgrade ?"
+    choix:
+      - "Oui, le rendu dit vrai"
+      - "Oui, mais seulement si le Secret a changé"
+      - "Non : `lookup` est vide hors cluster. `--dry-run=server` montrerait la vraie valeur"
+    bonne: 2
+    explication: "Hors cluster, lookup ne lit rien et le template génère une valeur. En réel, il retrouve le Secret existant. --dry-run=server passe par le cluster."
+---
+
+<Idee>
+Sur un parapluie, on **regarde avant d'installer**. `helm template` montre ce qui sortira, `--dry-run=server` le fait valider par le cluster, `helm diff` montre ce qui changera, suppressions comprises. Chacun a ses angles morts.
+</Idee>
+
+<Analogie>
+Le **dressage à blanc** en cuisine (`helm template`) montre les assiettes, mais loin de la salle. La **répétition sur place** (`--dry-run=server`) passe par le maître d'hôtel de la salle. **Comparer avec le service en cours** (`helm diff`) montre aussi les plats qu'on va retirer.
+</Analogie>
+
+```mermaid
+flowchart TD
+  %% scene: La pile complète :: Toujours rendre avec les mêmes fichiers que l'installation réelle, dans le même ordre. :: PILE
+  %% scene: Pile incomplète :: Avec values.yaml seul, un sous-chart exige un `global` absent : échec, ou image sans registre. :: !PILE>KO, !KO
+  %% scene: Le dressage à blanc :: `helm template` rend hors cluster : rapide, mais sans `lookup`, sans les API réelles du cluster, sans l'état de la release. :: PILE>T, T
+  %% scene: Sur place :: `--dry-run=server` envoie le rendu à l'API : schémas, admission et webhooks du client, sans rien écrire. :: T>D, D
+  %% scene: Le diff :: `helm diff` compare avec la release déployée. Il montre les + et surtout les −. :: D>DF, DF
+  %% scene: En connaissance de cause :: Tu lances l'upgrade en sachant ce qui va changer. :: DF>UP, UP
+  PILE["<b>Pile complète de -f</b><br/>celle du client"]:::regle --> T["<b>helm template</b><br/>hors cluster"]:::moteur
+  PILE -.->|"si incomplète"| KO["<b>required global.domain</b><br/>rendu en échec ✘"]:::ko
+  T --> D["<b>--dry-run=server</b><br/>validé par l'API"]:::moteur
+  D --> DF["<b>helm diff upgrade</b><br/>contre la release"]:::moteur
+  DF --> UP["<b>helm upgrade</b><br/>sans surprise ✔"]:::cible
+```
+
+## Les angles morts
+
+| Situation | Qui la voit |
+|---|---|
+| Un sous-chart exige un `global` | ✘ template échoue avec une pile incomplète |
+| `lookup`, API du cluster | ✘ template ; ✔ dry-run=server |
+| Webhooks d'admission du client | ✔ dry-run=server, en validation |
+| Un composant passé à `enabled: false` | ✘ template muet ; ✔ diff le montre en − |
+| Les CRDs du chart | ✘ ni template ni diff (étape 9) |
+
+<Terrain>
+Le rendu sert aussi d'inventaire : `helm template … | grep image:` donne la liste de toutes les images, celle qu'il faudra copier chez un client fermé (étape 10).
+</Terrain>
+
+<Piege>
+Les flags « pour aller plus vite » désactivent plus que leur nom. `--no-hooks` saute aussi les migrations, `--reuse-values` ignore les nouveaux défauts du chart. Lis l'aide du flag avant de le mettre dans un script.
+</Piege>
+
+<Retenir>
+Rendre avec la pile complète, valider avec `--dry-run=server`, lire les − avec `helm diff`. `helm template` seul ne dit ni ce que le cluster refusera, ni ce qui sera supprimé.
+</Retenir>

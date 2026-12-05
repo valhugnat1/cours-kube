@@ -1,0 +1,68 @@
+---
+titre: "Lab : un chart, ses révisions, un échec et un retour arrière"
+etape: 7
+ordre: 90
+type: lab
+duree: 8
+objectif: "Voir le rendu d'un chart, la release rangée dans un Secret, un upgrade raté annulé par --atomic, et ce que le three-way merge garde."
+---
+
+Sur ton PC, cluster kind `lab` de l'étape 0, Helm installé.
+
+## 1. Un chart et son rendu
+
+```bash
+kubectl config current-context        # doit être kind-lab
+kubectl create namespace lab7 && kubens lab7
+helm create demo
+helm template demo ./demo | less
+```
+
+Repère les trous remplis : nom de la release, `replicas`, labels. Ouvre `demo/values.yaml` : c'est la documentation du chart.
+
+## 2. Une release et sa mémoire
+
+```bash
+helm install demo ./demo --wait
+helm list
+kubectl get secret -l owner=helm
+helm history demo
+```
+
+Un Secret par révision : la mémoire de Helm est dans le cluster, pas sur ton poste.
+
+## 3. Ce que garde un upgrade
+
+```bash
+kubectl scale deploy demo --replicas=3
+kubectl annotate deploy demo equipe=plateforme
+helm upgrade demo ./demo --wait
+kubectl get deploy demo -o jsonpath='{.spec.replicas} {.metadata.annotations.equipe}{"\n"}'
+```
+
+`replicas` revient à 1 (le chart le définit), l'annotation reste (le chart l'ignore) : c'est le three-way merge.
+
+## 4. Un upgrade raté, annulé
+
+```bash
+helm upgrade demo ./demo --set image.tag=nexistepas --atomic --timeout 60s
+helm history demo
+```
+
+Une révision `failed`, puis une révision de rollback. Les pods n'ont jamais quitté l'ancienne image.
+
+## 5. La dégustation
+
+```bash
+helm test demo
+```
+
+`helm create` livre un pod de test qui appelle le Service : `Succeeded`.
+
+## 6. Nettoie
+
+```bash
+helm uninstall demo
+kubectl get secret -l owner=helm     # plus rien
+kubectl delete namespace lab7
+```

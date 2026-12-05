@@ -1,0 +1,87 @@
+---
+titre: "GKE : la salle tout équipée, avec son règlement"
+etape: 10
+ordre: 2
+objectif: "Dire ce que GKE fournit, ce qu'Autopilot interdit, et les quatre réglages qui comptent : identité, ingress, disques, GPU."
+commandes:
+  - c: "gcloud container clusters get-credentials CLUSTER --region REGION --project PROJET"
+    d: "écrire le contexte kubectl du cluster"
+  - c: "kubectl get nodes -L topology.kubernetes.io/zone,cloud.google.com/gke-nodepool"
+    d: "zones et node pools des nœuds"
+quiz:
+  - q: "Le parapluie embarque un DaemonSet privilégié de collecte. Le client est sur GKE Autopilot. Que dis-tu avant de signer ?"
+    choix:
+      - "Que ce composant ne s'installera pas : Autopilot refuse les pods privilégiés"
+      - "Que ça passera, Autopilot gère les nœuds pour nous"
+      - "Qu'il suffira d'ajouter une toleration"
+    bonne: 0
+    explication: "Autopilot interdit privileged, hostPath et les DaemonSets arbitraires. À savoir avant de dire oui : désactiver le composant ou passer en Standard."
+  - q: "Un pod doit écrire dans un bucket GCS, sans clé JSON. Qui fait quoi ?"
+    choix:
+      - "Le chart monte une clé JSON stockée dans un Secret"
+      - "Le chart annote le ServiceAccount, le client crée le binding IAM vers le compte Google"
+      - "Le client ouvre le bucket en public pour le cluster"
+    bonne: 1
+    explication: "Workload Identity lie un ServiceAccount Kubernetes à un compte de service Google. L'annotation est dans les values, le droit IAM est côté client."
+  - q: "Le client veut un volume partagé en écriture par trois pods sur GKE. Que réponds-tu ?"
+    choix:
+      - "premium-rwo le permet, c'est un disque rapide"
+      - "Impossible sur GKE"
+      - "Les disques PD sont RWO : il faut Filestore, plus cher, avec un minimum de 1 Ti"
+    bonne: 2
+    explication: "Les classes par défaut de GKE sont des disques bloc zonaux, en RWO. Le RWX passe par Filestore, qui a son coût et sa taille minimale."
+---
+
+<Idee>
+Sur **GKE**, Google fournit presque tout : disques, LoadBalancer, drivers GPU, identité cloud. Ce qui compte, c'est son **règlement** : Autopilot interdit certains pods, les disques sont zonaux, et les mises à jour arrivent seules.
+</Idee>
+
+<Analogie>
+La **salle tout équipée** d'un grand hôtel : four, chambre froide, personnel. Mais le règlement de l'hôtel s'impose (en formule Autopilot, pas de réchaud perso), et l'hôtel **rénove sans prévenir**.
+</Analogie>
+
+```mermaid
+flowchart TD
+  %% scene: L'identité :: Le ServiceAccount du pod est annoté avec un compte Google. Workload Identity fait le lien, sans clé JSON. :: SA, SA>WI, WI, WI>GCS, GCS
+  %% scene: Les disques :: Un PVC `premium-rwo` donne un disque PD, zonal et RWO. Le pod ne revient que dans sa zone. :: PVC, PVC>PD, PD
+  %% scene: L'entrée :: Classe `gce` : un LB Google, avec ses objets et ses minutes. Ou ingress-nginx derrière un LB L4, comme partout. :: ING, ING>LB, LB
+  %% scene: Les GPU :: Un node pool GPU, driver posé par GKE, taint automatique. Les quotas GPU se demandent des jours à l'avance. :: GPU, GPU>NP, NP
+  SA["<b>ServiceAccount annoté</b><br/>iam.gke.io/gcp-service-account"]:::regle --> WI["<b>Workload Identity</b><br/>compte Google"]:::moteur
+  WI --> GCS["<b>Bucket GCS</b><br/>sans clé JSON ✔"]:::cible
+  GCS ~~~ PVC
+  PVC["<b>PVC premium-rwo</b>"]:::regle --> PD["<b>Disque PD zonal</b><br/>RWO ✔, RWX = Filestore"]:::cible
+  PD ~~~ ING
+  ING["<b>Ingress</b><br/>classe gce ou nginx"]:::regle --> LB["<b>LB Google</b><br/>créé par GKE"]:::moteur
+  LB ~~~ GPU
+  GPU["<b>nvidia.com/gpu: 1</b>"]:::regle --> NP["<b>Node pool GPU</b><br/>driver posé par GKE ✔"]:::moteur
+```
+
+<Compare>
+<Cas titre="Standard">
+
+Tu gères les node pools : machines, GPU, taints, autoscaling.
+
+</Cas>
+<Cas titre="Autopilot">
+
+Google gère les nœuds. ✘ privileged, hostPath, DaemonSet arbitraire. Requests ajustées.
+
+</Cas>
+</Compare>
+
+## Ce qui piège
+
+| Situation | Ce qui se passe |
+|---|---|
+| Ingress `gce` avec des annotations nginx | ✘ ignorées : objets Google à la place |
+| Volume partagé entre pods | ✘ PD en RWO ; Filestore, cher |
+| Cluster privé, sans VPN ni bastion | ✘ `kubectl` en `i/o timeout`, rien d'autre de cassé |
+| Release channel | ✔ mises à jour auto, ✘ API dépréciées à surveiller |
+
+<Terrain>
+Le choix `gce` ou nginx se fait **par client** et vit dans la brique `gke.yaml`, avec les annotations de ServiceAccount. Le binding IAM et les quotas GPU sont côté client.
+</Terrain>
+
+<Retenir>
+GKE fournit l'infrastructure, mais impose ses règles. Autopilot limite ce que ton chart peut faire, les disques sont zonaux et RWO, et le cluster change de version sans te prévenir.
+</Retenir>

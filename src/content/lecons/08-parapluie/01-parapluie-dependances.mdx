@@ -1,0 +1,85 @@
+---
+titre: "Un parapluie : un chart qui embarque des charts"
+etape: 8
+ordre: 1
+objectif: "Lire les dépendances d'un chart parapluie : ce qu'il embarque, comment on active ou retire un composant, et ce qui fige les versions."
+commandes:
+  - c: "helm dependency list ./platform"
+    d: "les sous-charts déclarés et leur statut"
+  - c: "helm dependency build ./platform"
+    d: "télécharger les versions exactes du Chart.lock"
+  - c: "helm show chart oci://registry.example.com/charts/platform --version 3.8.0"
+    d: "le Chart.yaml d'un parapluie, dépendances comprises"
+quiz:
+  - q: "Un client n'a pas de GPU et ne veut pas du composant `worker` du parapluie. Que fais-tu ?"
+    choix:
+      - "`worker.enabled: false` dans ses values : la condition retire le sous-chart du rendu"
+      - "Supprimer la dépendance du Chart.yaml pour ce client"
+      - "`helm uninstall worker` après l'installation"
+    bonne: 0
+    explication: "La condition d'une dépendance est une value du parapluie. On active ou retire un composant par les values, sans toucher au chart. worker n'est pas une release à part."
+  - q: "La CI construit le parapluie avec `helm dependency update`. Un jour, sans aucun commit, un sous-chart change de version. Pourquoi ?"
+    choix:
+      - "Le registre a réécrit un tag existant"
+      - "`update` résout à nouveau les contraintes comme `1.4.x` ; `build` aurait suivi le Chart.lock"
+      - "Helm prend toujours la dernière version publiée"
+    bonne: 1
+    explication: "Une contrainte `1.4.x` accepte toute nouvelle 1.4. `update` la résout à nouveau, `build` respecte les versions figées du Chart.lock : c'est celui de la CI."
+  - q: "Dans 30 sous-charts, tu vois `include \"common.deployment\"`. Qu'est-ce que `common` ?"
+    choix:
+      - "Un sous-chart qui déploie un pod partagé par tous"
+      - "Un fichier de values commun à tous les clients"
+      - "Un library chart : il ne rend rien, il fournit un Deployment générique partagé"
+    bonne: 2
+    explication: "Un chart `type: library` ne produit aucun objet. Il fournit des templates nommés que les autres incluent : un seul Deployment générique au lieu de 30 copies."
+---
+
+<Idee>
+Un **chart parapluie** contient peu de choses lui-même : il déclare des **dépendances**, d'autres charts (API, base, cache), et les installe ensemble en une seule release. Chaque composant s'active ou se retire par une value.
+</Idee>
+
+<Analogie>
+Le **menu** du mariage n'est pas une recette : c'est une liste de recettes (entrée, plat, dessert), chacune avec sa fiche. On peut retirer le dessert (`condition`), servir deux fois le même plat sous deux noms (`alias`), et la liste exacte des fiches utilisées est agrafée au menu (`Chart.lock`).
+</Analogie>
+
+## La carte de l'étape
+
+```mermaid
+flowchart TD
+  CH["<b>Chart platform 3.8.0</b><br/>dépendances · cette leçon"]:::regle --> SUB["<b>Sous-charts api, worker, db</b><br/>leur part · leçon 2"]:::cible
+  VAL["<b>Pile de fichiers -f</b><br/>socle, briques, client · leçon 3"]:::regle --> SUB
+  SUB --> R["<b>helm template, helm diff</b><br/>voir avant · leçon 4"]:::moteur
+  R --> K["<b>Cluster du client</b>"]:::cible
+```
+
+## Ce que déclare un parapluie
+
+```yaml
+dependencies:
+  - name: api
+    version: "1.4.x"                  # contrainte semver
+    repository: "oci://registry.example.com/charts"
+    condition: api.enabled            # rendu seulement si vrai
+  - name: api
+    alias: worker                     # le même chart, une seconde fois
+    version: "1.4.x"
+    repository: "oci://registry.example.com/charts"
+    condition: worker.enabled
+```
+
+| Cas | Ce qui se passe |
+|---|---|
+| `worker.enabled: false` | ✔ worker disparaît du rendu |
+| la value de condition est absente | ✔ le sous-chart est rendu, actif par défaut |
+| `helm dependency build` | ✔ versions exactes du `Chart.lock` |
+| `helm dependency update` | ✘ peut résoudre des versions plus récentes |
+
+Un **library chart** (`type: library`) ne rend rien : il fournit des templates communs. C'est ainsi que 40 composants partagent un seul Deployment générique au lieu de 40 copies qui divergent.
+
+<Terrain>
+Le parapluie ne contrôle pas les dépendances de ses dépendances : chaque sous-chart résout les siennes. Pour savoir ce qui tourne vraiment, lis le `Chart.lock` de la version installée.
+</Terrain>
+
+<Retenir>
+Un parapluie est un menu de charts. Un composant s'active par sa condition, pas en modifiant le chart. Le `Chart.lock` fige les versions : la CI fait `build`, jamais `update`.
+</Retenir>

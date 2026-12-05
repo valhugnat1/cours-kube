@@ -1,0 +1,80 @@
+---
+titre: "Hooks, test, schéma, version : livrer un chart"
+etape: 7
+ordre: 4
+objectif: "Expliquer à quoi servent un hook de migration, helm test, values.schema.json et la version d'un chart, et comment lire un chart tiers."
+commandes:
+  - c: "kubectl logs job/api-migrate -n platform"
+    d: "lire pourquoi un hook de migration a échoué"
+  - c: "helm test api -n platform"
+    d: "lancer les tests livrés avec le chart"
+  - c: "helm pull oci://registry.example.com/charts/api --version 1.4.2 --untar"
+    d: "récupérer un chart pour le lire"
+quiz:
+  - q: "Pendant un `helm upgrade`, le Job de migration `pre-upgrade` échoue. Dans quel état es-tu ?"
+    choix:
+      - "Release en failed, pods de l'application pas mis à jour, logs du Job lisibles"
+      - "Pods de l'application mis à jour, migration à relancer à la main"
+      - "Release en deployed avec un simple avertissement"
+    bonne: 0
+    explication: "Un hook pre-* qui échoue bloque l'upgrade avant la mise à jour des pods. Les pods du Job restent là : `kubectl logs job/…` donne la cause."
+  - q: "Le premier upgrade passe, le second échoue sur `Job already exists`. Que manque-t-il au hook ?"
+    choix:
+      - "Un poids `hook-weight` plus élevé"
+      - "La delete-policy `before-hook-creation`, qui supprime l'ancien Job avant d'en créer un"
+      - "Un `--force` dans la commande"
+    bonne: 1
+    explication: "Un Job est immuable et l'objet de hook n'appartient pas à la release. Sans before-hook-creation, l'ancien Job bloque la création du nouveau."
+  - q: "La nouvelle version du chart renomme la value `db.host` en `database.host`. La version actuelle est 1.4.2. Laquelle publies-tu ?"
+    choix:
+      - "1.4.3, c'est une petite modification"
+      - "1.5.0, une value change"
+      - "2.0.0 : un renommage casse les fichiers de values existants"
+    bonne: 2
+    explication: "En semver, ce qui casse la compatibilité est une version majeure. Un client qui garde `db.host` dans ses values aurait un chart qui l'ignore."
+---
+
+<Idee>
+Un chart livrable fait plus que créer des objets. Un **hook** lance une tâche à un moment précis (la migration de base avant l'upgrade), `helm test` vérifie l'installation, un **schéma** refuse les values absurdes, et la **version** dit ce qui a changé.
+</Idee>
+
+<Analogie>
+La **mise en place** se fait avant le service : c'est le hook. La **dégustation** avant d'envoyer les plats : `helm test`. Le **bon de commande à cases** refuse « sel : beaucoup » : le schéma. Le **classeur de recettes** numérotées : le registre de charts.
+</Analogie>
+
+```mermaid
+flowchart TD
+  %% scene: Le bon de commande :: `values.schema.json` valide les values avant tout rendu. Un type faux est refusé avec un message clair. :: V, V>SCH, SCH
+  %% scene: La mise en place :: Le hook `pre-upgrade` lance le Job de migration avec la nouvelle image, avant les pods. :: SCH>HK, HK
+  %% scene: Hook raté :: Si le Job échoue, l'upgrade s'arrête : release `failed`, l'application garde l'ancienne version. :: !HK, !HK>F, F
+  %% scene: Le service :: Migration réussie : les pods passent à la nouvelle version, en rolling update. :: HK>APP, APP
+  %% scene: La dégustation :: `helm test` lance un pod qui appelle le Service. Code de sortie 0 : l'installation répond. :: T, T>APP
+  V["<b>Values du client</b><br/>replicaCount: abc"]:::ext --> SCH["<b>values.schema.json</b><br/>entier attendu"]:::regle
+  SCH --> HK["<b>Hook pre-upgrade</b><br/>Job migrate"]:::moteur
+  HK -.->|"échec"| F["<b>Release failed</b><br/>app inchangée"]:::ko
+  HK --> APP["<b>Pods api</b><br/>nouvelle version"]:::cible
+  T["<b>helm test</b><br/>un pod curl le Service"]:::moteur --> APP
+```
+
+## Les hooks, utiles et piégeux
+
+- Un hook `pre-*` qui échoue **bloque** l'upgrade. Les pods du Job restent, pour qu'on lise leurs logs.
+- Les objets de hook **n'appartiennent pas à la release** : `helm uninstall` ne les supprime pas. D'où la delete-policy `before-hook-creation`, sans laquelle le second upgrade bute sur `Job already exists`.
+- La migration tourne **avant** les nouveaux pods : si elle casse l'ancienne version de l'app, il y a des erreurs le temps du rolling update.
+
+## Versionner et distribuer
+
+| Champ de `Chart.yaml` | Ce qu'il dit |
+|---|---|
+| `version: 1.4.2` | le chart : patch correction, minor ajout compatible, major ✘ incompatible |
+| `appVersion: "2.11.0"` | l'application, souvent le tag d'image par défaut |
+
+Les charts se publient aujourd'hui dans un **registre OCI**, le même que les images. Un client **épingle** une version de chart.
+
+<Terrain>
+Pour comprendre un chart tiers : `helm pull --untar`, puis lire `values.yaml` et `templates/`. Sur un chart destiné à des clients, le schéma évite la moitié des tickets.
+</Terrain>
+
+<Retenir>
+Hook pour ce qui doit précéder, avec sa delete-policy. `helm test` pour prouver que ça répond. Un schéma pour refuser tôt. Une version de chart à chaque changement, majeure si ça casse.
+</Retenir>

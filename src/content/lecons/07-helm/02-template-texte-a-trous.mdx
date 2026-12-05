@@ -1,0 +1,91 @@
+---
+titre: "Un template, c'est du texte à trous"
+etape: 7
+ordre: 2
+objectif: "Expliquer comment Helm rend un template, ce qu'il peut lire, et les trois conventions qui évitent des pannes à l'upgrade."
+commandes:
+  - c: "helm template api ./api -f values.yaml"
+    d: "voir le YAML produit, sans toucher au cluster"
+  - c: "helm show values oci://registry.example.com/charts/api --version 1.4.2"
+    d: "les values par défaut d'un chart : sa documentation"
+quiz:
+  - q: "Un `helm upgrade` change seulement le niveau de log dans le ConfigMap. Les pods ne redémarrent pas et gardent l'ancien niveau. Que manque-t-il au chart ?"
+    choix:
+      - "Un `--force` dans la commande d'upgrade"
+      - "Une annotation checksum de la config sur le pod, qui change quand la config change"
+      - "Un `required` sur la value du niveau de log"
+    bonne: 1
+    explication: "Un ConfigMap lu en variable est figé au démarrage. L'annotation checksum modifie le template du pod quand la config change, ce qui déclenche un rolling update."
+  - q: "Un collègue ajoute la version de l'application dans les selectorLabels du chart. Que se passe-t-il au premier upgrade qui change de version ?"
+    choix:
+      - "L'upgrade échoue : le selector d'un Deployment est immuable"
+      - "Les anciens pods sont gardés en plus des nouveaux"
+      - "Rien de visible, Helm ignore les labels"
+    bonne: 0
+    explication: "Le selector ne peut pas changer après la création : `field is immutable`. C'est pour ça que les selectorLabels sont séparés des labels, qui eux peuvent porter la version."
+  - q: "`helm template` échoue avec `mapping values are not allowed`, alors que tes values sont justes. Où cherches-tu ?"
+    choix:
+      - "Dans les droits RBAC de ton compte sur le cluster"
+      - "Dans la version de Kubernetes du client"
+      - "Dans le YAML produit : un template a cassé l'indentation"
+    bonne: 2
+    explication: "Helm rend du texte sans comprendre le YAML. Une indentation fausse produit un YAML invalide. `helm template` ne contacte pas le cluster : ni RBAC ni version n'y sont pour rien."
+---
+
+<Idee>
+Un template est un **texte à trous** : Helm remplace chaque trou par une value et envoie le texte obtenu. Il ne comprend pas le YAML qu'il produit : une indentation fausse, et le rendu casse.
+</Idee>
+
+<Analogie>
+La fiche recette dit « … g de farine » : on remplit avec la commande. Le cuisinier suit la fiche **à la lettre**, sans réfléchir : une ligne mal recopiée et le plat est raté. Les **sous-recettes** communes (la pâte, la sauce) sont écrites une fois et appelées partout : ce sont les templates nommés de `_helpers.tpl`.
+</Analogie>
+
+```mermaid
+flowchart TD
+  %% scene: Les réglages :: Les values par défaut du chart, puis tes fichiers, fusionnés en un seul arbre : `.Values`. :: VAL
+  %% scene: Les trous :: Le template contient des trous : `replicaCount`, le nom de la release, la version du cluster. :: VAL>TPL, TPL
+  %% scene: Les sous-recettes :: Noms et labels sont définis une fois dans `_helpers.tpl` et inclus dans chaque template. :: HELP>TPL, HELP
+  %% scene: Le rendu :: Le moteur Go template remplit les trous. Il produit du texte, et ne vérifie pas que c'est du YAML. :: TPL>R, R, R>Y, Y
+  %% scene: Raté :: Une indentation fausse ou une value `required` absente : le rendu échoue, avant même de toucher le cluster. :: !R, !R>E
+  VAL["<b>Values fusionnées</b><br/>replicaCount: 3"]:::regle --> TPL["<b>templates/deployment.yaml</b><br/>replicas: trou"]:::regle
+  HELP["<b>_helpers.tpl</b><br/>noms, labels communs"]:::regle --> TPL
+  TPL --> R["<b>Rendu Helm</b><br/>Go template + Sprig"]:::moteur
+  R --> Y["<b>YAML rendu</b><br/>replicas: 3"]:::cible
+  R -.->|"si ça casse"| E["<b>Erreur de rendu</b><br/>indentation, required"]:::ko
+```
+
+## Ce qu'un template peut lire
+
+- `.Values` : les réglages fusionnés.
+- `.Release` et `.Chart` : nom de la release, version du chart.
+- `.Capabilities` : ce que sait faire le cluster (version, API disponibles), pour s'adapter à un client plus ancien.
+
+`values.yaml` est **la documentation du chart** : chaque réglage possible y est, commenté.
+
+```yaml
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+```
+
+## Quatre conventions qui évitent des pannes
+
+| Convention | Effet |
+|---|---|
+| `replicas` absent si autoscaling actif | ✔ l'HPA garde la main (étape 2) |
+| checksum de la config en annotation | ✔ les pods redémarrent quand la config change |
+| `required` sur un host, un mot de passe | ✔ erreur claire au rendu |
+| version de l'app dans les selectorLabels | ✘ premier upgrade : `field is immutable` |
+
+<Piege>
+Le selector d'un Deployment ne change jamais après création. Les labels qui bougent (version) vont dans `labels`, jamais dans `selectorLabels`.
+</Piege>
+
+<Retenir>
+Le rendu, c'est du texte : `helm template` te montre ce qui partira avant que le cluster ne le voie. Les values documentent le chart, et les selectorLabels ne changent jamais.
+</Retenir>

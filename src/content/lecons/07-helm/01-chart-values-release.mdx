@@ -1,0 +1,90 @@
+---
+titre: "Chart, values, release : Helm en trois mots"
+etape: 7
+ordre: 1
+objectif: "Dire ce que sont un chart, des values et une release, où Helm garde la mémoire d'une installation, et pourquoi il ne répare rien après coup."
+commandes:
+  - c: "helm list -A"
+    d: "toutes les releases du cluster, avec la version du chart"
+  - c: "helm history api -n platform"
+    d: "les révisions successives d'une release"
+  - c: "kubectl get secret -n platform -l owner=helm"
+    d: "les Secrets où Helm range ses releases"
+quiz:
+  - q: "Un client t'ouvre un namespace mais t'interdit toute lecture des Secrets. Que devient Helm ?"
+    choix:
+      - "Rien ne change, Helm garde tout sur ton poste"
+      - "Il passe par son composant serveur installé dans le cluster"
+      - "Il ne peut plus lire ni écrire ses releases, qui sont des Secrets du namespace"
+    bonne: 2
+    explication: "Helm 3 n'a pas de composant dans le cluster : chaque révision d'une release est un Secret du namespace. Sans accès aux Secrets, pas de Helm."
+  - q: "Quelqu'un supprime à la main un Deployment installé par Helm. Une heure plus tard, est-il revenu ?"
+    choix:
+      - "Non : Helm n'agit que quand on le lance, il faut relancer un upgrade"
+      - "Oui, Helm vérifie l'état du cluster en continu"
+      - "Oui, si la release est au statut deployed"
+    bonne: 0
+    explication: "Helm applique puis ne regarde plus rien. Ce qui recrée un objet supprimé, c'est un contrôleur (ArgoCD, un opérateur), pas Helm."
+  - q: "Le même chart `api` est installé deux fois dans un namespace, sous les noms `api` et `worker`. Combien de releases ?"
+    choix:
+      - "Une seule, puisque le chart est le même"
+      - "Deux, chacune avec ses values et son historique"
+      - "Aucune tant que les values ne sont pas identiques"
+    bonne: 1
+    explication: "Le chart est le modèle, la release est une installation nommée. Un chart installé deux fois donne deux releases indépendantes."
+---
+
+<Idee>
+**Helm** remplit des modèles de manifestes (le **chart**) avec tes réglages (les **values**), puis envoie le résultat au cluster. Chaque installation est une **release**, qui garde l'historique de ses versions.
+</Idee>
+
+<Analogie>
+Toute la partie B se passe chez un **traiteur**. Le chart est une **fiche recette** avec des quantités à remplir, les values sont **la commande du client**, la release est **un service** (le mariage Dupont), noté dans un carnet à chaque modification. Le traiteur livre, puis **repart** : il ne surveille pas la salle.
+</Analogie>
+
+## La carte de l'étape
+
+```mermaid
+flowchart TD
+  CH["<b>Chart api 1.4.2</b><br/>templates · leçon 2"]:::regle --> H["<b>helm upgrade --install</b><br/>rend et applique · leçon 3"]:::moteur
+  VAL["<b>Values</b><br/>tes réglages · leçon 2"]:::regle --> H
+  H --> K8S["<b>Objets du cluster</b><br/>Deployment, Service"]:::cible
+  H --> REL["<b>Release api, révision 3</b><br/>un Secret · cette leçon"]:::regle
+  HK["<b>Hooks, test, schéma</b><br/>leçon 4"]:::moteur -.-> H
+```
+
+## Quatre mots
+
+| Mot | Ce que c'est |
+|---|---|
+| Chart | un paquet : templates, values par défaut, `Chart.yaml` |
+| Values | les paramètres, injectés dans les templates |
+| Release | une installation nommée, dans un namespace, avec ses révisions |
+| Registre | où l'on publie les charts versionnés (OCI, comme les images) |
+
+## Un client, sans serveur
+
+Helm 3 n'a **aucun composant dans le cluster**. Il range chaque révision dans un **Secret** du namespace (`sh.helm.release.v1.api.v3`) : le manifeste rendu, les values, le statut. Deux conséquences : `helm list` dépend du namespace, et un client qui t'interdit les Secrets t'interdit Helm.
+
+Et rappel de l'étape 2 : Helm **ne réconcilie pas**. Il applique quand tu le lances, puis ne regarde plus rien.
+
+<Compare>
+<Cas titre="Helm">
+
+Applique une fois. Un objet supprimé à la main reste supprimé.
+
+</Cas>
+<Cas titre="Un contrôleur">
+
+ArgoCD, un opérateur : compare en boucle et recrée ce qui manque.
+
+</Cas>
+</Compare>
+
+<Terrain>
+Chez un client, `helm list -A` vient en premier : quelles releases, quel statut, quelle version de chart. La colonne CHART (`platform-3.8.0`) te dit d'où tu pars.
+</Terrain>
+
+<Retenir>
+Chart plus values donnent des manifestes, appliqués une fois. La release est la mémoire de Helm, dans un Secret. Pour qu'un état soit maintenu dans le temps, il faut un contrôleur, pas Helm.
+</Retenir>

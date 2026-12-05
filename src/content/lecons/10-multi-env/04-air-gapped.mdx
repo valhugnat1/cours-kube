@@ -1,0 +1,98 @@
+---
+titre: "Air-gapped : tout ce qui va chercher dehors"
+etape: 10
+ordre: 4
+objectif: "Lister ce qui a besoin d'Internet dans la plateforme, sa réponse en air-gapped, et choisir entre miroir pull-through et copie."
+commandes:
+  - c: "helm template platform … -f (pile du client) | grep 'image:' | sort -u"
+    d: "la liste des images à copier, depuis le rendu"
+  - c: "kubectl get pods -A -o jsonpath='{..image}' | tr ' ' '\\n' | sort -u"
+    d: "après install : toutes les images réellement utilisées"
+  - c: "kubectl get events -A | grep -i pull"
+    d: "les échecs de pull restants"
+quiz:
+  - q: "Un client air-gapped veut la plateforme, avec l'inférence déportée vers une API de modèles externe. Que réponds-tu ?"
+    choix:
+      - "Que c'est possible via un proxy"
+      - "Que c'est impossible : l'inférence doit être locale, donc des GPU à dimensionner"
+      - "Qu'il suffit d'ouvrir le port 443"
+    bonne: 1
+    explication: "Air-gapped veut dire aucun flux sortant. L'inférence locale devient obligatoire, avec les GPU et le dimensionnement qui vont avec."
+  - q: "Deux clients sont « en 3.8.0 », mais leurs images n'ont pas le même contenu. Pourquoi ?"
+    choix:
+      - "Les images ont été copiées par tag, et le tag amont a bougé entre-temps"
+      - "Leurs clusters n'ont pas la même version"
+      - "Le registre interne a recompressé les images"
+    bonne: 0
+    explication: "Un tag peut être réécrit. On copie par digest, qui désigne un contenu exact, et on fait rendre les digests par le chart quand c'est possible."
+  - q: "Le client a un Artifactory avec une sortie filtrée vers docker.io. Quelle stratégie proposes-tu pour les images ?"
+    choix:
+      - "Copier chaque image à la main par un sas"
+      - "Construire toutes les images chez lui"
+      - "Un miroir pull-through : son registre se remplit à l'usage, sans liste à tenir"
+    bonne: 2
+    explication: "Dès qu'une sortie filtrée existe, le cache pull-through est la solution par défaut. La copie explicite est pour le vrai air-gapped."
+  - q: "Après l'install, un opérateur lance des pods dont l'image n'était pas dans ta liste. Pourquoi ?"
+    choix:
+      - "Le rendu était faux"
+      - "Les images lancées par un opérateur n'apparaissent pas dans le rendu du chart"
+      - "L'opérateur a été mis à jour pendant l'install"
+    bonne: 1
+    explication: "Le rendu montre les images des objets du chart. Un opérateur crée ses propres pods ensuite. On complète la liste avec ses images et on vérifie après install."
+---
+
+<Idee>
+En **air-gapped**, aucun flux ne sort. Tout ce qui va chercher quelque chose sur Internet (images, charts, certificats, modèles, API d'inférence) doit avoir une réponse **locale**, préparée à l'avance.
+</Idee>
+
+<Analogie>
+Le banquet est sur une **île sans livraison** : ce qui n'est pas **dans le camion** au départ n'existe pas. Dans une salle simplement isolée, une **épicerie locale** peut commander pour toi : c'est le miroir pull-through. Sur l'île, il faut tout apporter : c'est la copie.
+</Analogie>
+
+```mermaid
+flowchart TD
+  %% scene: La liste :: Les images se listent depuis le rendu, avec la pile complète du client. Jamais de mémoire. :: REND, REND>LIST, LIST
+  %% scene: L'oubli :: Les images lancées par les opérateurs ne sont pas dans le rendu. Oubliées : ImagePullBackOff. :: !LIST>MISS, !MISS
+  %% scene: Le camion :: Copie par digest depuis une machine connectée, vers le registre interne du client. :: LIST>COPY, COPY, COPY>MIR, MIR
+  %% scene: L'épicerie :: Si une sortie filtrée existe, le registre du client sert de cache de l'amont : il se remplit à l'usage. :: PT, PT>MIR
+  %% scene: Vérifier :: Après install, toutes les images des pods viennent du miroir, et aucun event de pull en échec. :: MIR>POD, POD
+  REND["<b>helm template</b><br/>pile du client"]:::regle --> LIST["<b>Liste des images</b><br/>+ opérateurs"]:::moteur
+  LIST -.->|"oubli"| MISS["<b>Image absente</b><br/>ImagePullBackOff ✘"]:::ko
+  LIST --> COPY["<b>Copie par digest</b><br/>via un sas"]:::moteur
+  COPY --> MIR["<b>Registre du client</b><br/>global.imageRegistry"]:::cible
+  PT["<b>Miroir pull-through</b><br/>si sortie filtrée"]:::moteur -.-> MIR
+  MIR --> POD["<b>Pods du cluster</b><br/>zéro image hors miroir ✔"]:::cible
+```
+
+## Ce qui a besoin d'Internet
+
+| Besoin | En air-gapped |
+|---|---|
+| images, charts | ✔ registre interne, copie par digest |
+| certificats Let's Encrypt | ✘ impossible : CA interne du client |
+| inférence déportée vers une API | ✘ impossible : locale, donc GPU |
+| téléchargement des modèles | ✔ poids sur le stockage interne |
+| télémétrie, crawler, connecteurs SaaS | ✔ coupés par values, à dire au client |
+
+L'heure compte aussi : sans serveur de temps interne, une horloge qui dérive casse TLS et OIDC.
+
+<Compare>
+<Cas ton="ok" titre="Pull-through">
+
+Cache de l'amont, rempli à l'usage. Demande une sortie filtrée.
+
+</Cas>
+<Cas titre="Copie">
+
+Vrai air-gapped. Liste exhaustive, par digest, et un sas.
+
+</Cas>
+</Compare>
+
+<Piege>
+Le préfixe du miroir varie (`mirror/library/nginx` ou `dockerhub/nginx`), et certains sous-charts ignorent `global.imageRegistry`. Vérifie chaque `image:` du rendu avant d'installer.
+</Piege>
+
+<Retenir>
+En air-gapped, ce qui n'a pas été copié n'existe pas. La liste vient du rendu, complétée des opérateurs, copiée par digest. L'inférence déportée y est impossible.
+</Retenir>

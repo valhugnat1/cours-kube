@@ -1,0 +1,95 @@
+---
+titre: "Lab : cert-manager, une ressource sans opérateur, un conflit de propriété"
+etape: 9
+ordre: 90
+type: lab
+duree: 10
+objectif: "Installer un opérateur, voir une ressource custom traitée puis ignorée, provoquer la course du webhook et lire un conflit server-side apply."
+---
+
+Sur ton PC, cluster kind `lab`, Helm installé, accès Internet.
+
+## 1. Installer un opérateur
+
+```bash
+kubectl create namespace lab9 && kubens lab9
+helm repo add jetstack https://charts.jetstack.io && helm repo update
+helm install cert-manager jetstack/cert-manager -n cert-manager --create-namespace --set crds.enabled=true --wait
+kubectl get crd | grep cert-manager
+```
+
+Six nouveaux types : le cluster sait maintenant ce qu'est un `Certificate`.
+
+## 2. Une ressource traitée
+
+```bash
+kubectl apply -f - <<'EOF'
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata: { name: selfsigned }
+spec: { selfSigned: {} }
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: { name: lab-tls }
+spec:
+  secretName: lab-tls
+  dnsNames: [lab.local]
+  issuerRef: { name: selfsigned, kind: ClusterIssuer }
+EOF
+kubectl get certificate -w          # attends READY True, puis Ctrl-C
+kubectl describe certificate lab-tls | tail -8
+```
+
+Les events sont écrits par l'opérateur. Le Secret `lab-tls` existe.
+
+## 3. Une ressource que personne ne lit
+
+```bash
+kubectl -n cert-manager scale deploy cert-manager --replicas=0
+kubectl create -f - <<'EOF'
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: { name: orphelin }
+spec:
+  secretName: orphelin
+  dnsNames: [orphelin.local]
+  issuerRef: { name: selfsigned, kind: ClusterIssuer }
+EOF
+kubectl get certificate orphelin -o yaml | grep -A3 status
+```
+
+Acceptée, sans status. Remets l'opérateur (`--replicas=1`) : la ressource se remplit.
+
+## 4. Le webhook absent
+
+```bash
+kubectl -n cert-manager scale deploy cert-manager-webhook --replicas=0
+kubectl create -f - <<'EOF'
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: { name: trop-tot }
+spec: { secretName: x, dnsNames: [x.local], issuerRef: { name: selfsigned, kind: ClusterIssuer } }
+EOF
+kubectl -n cert-manager scale deploy cert-manager-webhook --replicas=1
+```
+
+`failed calling webhook` : la course d'une release qui installe opérateur et ressources ensemble.
+
+## 5. Un conflit de propriété
+
+```bash
+kubectl create deploy ssa --image=nginx:1.27 --dry-run=client -o yaml > dep.yaml
+kubectl apply --server-side --field-manager=outil-a -f dep.yaml
+sed 's/replicas: 1/replicas: 3/' dep.yaml | kubectl apply --server-side --field-manager=outil-b -f -
+```
+
+Lis le message en entier : il nomme `outil-a` comme propriétaire de `replicas`.
+
+## 6. Nettoie
+
+```bash
+kubectl delete namespace lab9
+helm uninstall cert-manager -n cert-manager
+kubectl get crd | grep cert-manager     # toujours là : Helm ne les supprime pas
+```
