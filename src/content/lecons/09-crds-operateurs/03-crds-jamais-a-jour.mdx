@@ -1,0 +1,89 @@
+---
+titre: "Helm pose les CRDs une fois, puis plus jamais"
+etape: 9
+ordre: 3
+objectif: "Dire ce que Helm fait des CRDs à l'install, à l'upgrade et à l'uninstall, et appliquer la bonne procédure avant une montée de version."
+commandes:
+  - c: "helm show crds oci://…/platform --version 3.9.0 > crds.yaml"
+    d: "extraire les CRDs de la version cible"
+  - c: "kubectl diff --server-side -f crds.yaml"
+    d: "voir ce qui change avant d'appliquer"
+  - c: "kubectl apply --server-side -f crds.yaml"
+    d: "mettre les CRDs à jour, avant le helm upgrade"
+quiz:
+  - q: "Montée du parapluie de 3.8 à 3.9. Une ressource `Certificate` est refusée : `unknown field`. Le chart 3.9 l'a pourtant écrite ainsi. Cause ?"
+    choix:
+      - "Une faute dans le chart 3.9"
+      - "Helm n'a pas mis la CRD à jour : elle est restée à la version de la 3.8"
+      - "L'opérateur n'est pas encore démarré"
+    bonne: 1
+    explication: "Helm installe crds/ à la première installation et l'ignore ensuite. La ressource 3.9 utilise un champ que la vieille CRD ne connaît pas."
+  - q: "`helm uninstall` d'un chart qui avait posé des CRDs. Que reste-t-il ?"
+    choix:
+      - "Les CRDs, et avec elles les ressources custom d'autres releases"
+      - "Rien, tout est supprimé avec la release"
+      - "Seulement les Secrets de la release"
+    bonne: 0
+    explication: "Helm ne supprime jamais une CRD : la supprimer effacerait en cascade toutes ses ressources, toutes les bases d'un opérateur PostgreSQL par exemple."
+  - q: "`kubectl apply -f crds.yaml` échoue : `Too long: must have at most 262144 bytes`. Que fais-tu ?"
+    choix:
+      - "Découper la CRD en plusieurs fichiers"
+      - "Supprimer la CRD et la recréer"
+      - "Utiliser `kubectl apply --server-side`"
+    bonne: 2
+    explication: "L'apply classique copie l'objet entier dans une annotation limitée à 256 Ko. Le server-side apply n'utilise pas cette annotation. Supprimer la CRD effacerait toutes ses ressources."
+  - q: "Ton apply server-side échoue : `conflict with \"hpa-controller\" … .spec.replicas`. Quelle est la bonne réponse ?"
+    choix:
+      - "Relancer avec `--force-conflicts`"
+      - "Retirer `replicas` de ton manifeste : l'HPA en est le propriétaire"
+      - "Supprimer l'HPA"
+    bonne: 1
+    explication: "Le message dit qui possède le champ. Forcer reprend la main, et l'HPA la reprend au cycle suivant : un ping-pong. On laisse le champ à son propriétaire."
+---
+
+<Idee>
+Helm installe les CRDs du dossier `crds/` à la **première installation**, puis ne les met **jamais à jour** et ne les supprime jamais. Avant un upgrade qui change une CRD, c'est toi qui l'appliques.
+</Idee>
+
+<Analogie>
+Le **formulaire de commande** est imprimé une fois, à l'ouverture. Quand la carte ajoute une option, personne ne réimprime le formulaire : la nouvelle case n'existe pas. La commande est refusée, ou l'option disparaît sans bruit.
+</Analogie>
+
+```mermaid
+flowchart TD
+  %% scene: L'install :: À la première installation, Helm applique les CRDs de `crds/` avant tout le reste. :: INST
+  %% scene: L'upgrade :: À l'upgrade, `crds/` est ignoré. La CRD reste à l'ancienne version. :: INST>UPG, UPG
+  %% scene: La ressource rejetée :: La ressource du chart 3.9 utilise un nouveau champ : `unknown field`, ou champ élagué en silence. :: !UPG>KO, !KO
+  %% scene: La procédure :: Extraire les CRDs de la version cible et les appliquer en server-side, avant l'upgrade. :: FIX, FIX>CRD, CRD
+  %% scene: Puis l'upgrade :: La CRD connaît le champ : la ressource passe, l'opérateur la traite. :: CRD>UPG, UPG
+  INST["<b>helm install 3.8</b><br/>CRDs posées ✔"]:::moteur --> UPG["<b>helm upgrade 3.9</b><br/>crds/ ignoré"]:::moteur
+  UPG -.->|"sans procédure"| KO["<b>unknown field</b><br/>ou champ élagué ✘"]:::ko
+  FIX["<b>helm show crds 3.9</b><br/>apply --server-side"]:::moteur --> CRD["<b>CRD à jour</b><br/>avant l'upgrade ✔"]:::cible
+  CRD -->|"puis"| UPG
+```
+
+## Ce que Helm fait des CRDs
+
+| Moment | Effet sur `crds/` |
+|---|---|
+| install | ✔ appliquées avant tout le reste |
+| upgrade | ✘ rien, ni mises à jour ni ajoutées |
+| uninstall | ✘ rien, elles restent |
+
+La raison : supprimer une CRD supprime en cascade **toutes ses ressources**. Sur un opérateur de bases, ce sont toutes les bases. Helm préfère ne rien faire.
+
+## Pourquoi `--server-side`
+
+L'apply classique stocke l'objet entier dans une annotation limitée à 256 Ko, que les grosses CRDs dépassent. Le **server-side apply** laisse l'API server faire la fusion. Il retient aussi **qui possède quel champ** : si un autre (un HPA, un opérateur) a écrit `replicas`, il refuse et le nomme.
+
+<Piege>
+Sur un conflit de propriété, `--force-conflicts` reprend le champ, et l'autre le reprend au cycle suivant. Le bon réflexe : retirer le champ de ton manifeste.
+</Piege>
+
+<Terrain>
+`helm diff` ne compare pas les CRDs : une montée « sans diff » peut en cacher une modifiée. La procédure de mise à jour livrée au client doit écrire l'étape CRD noir sur blanc.
+</Terrain>
+
+<Retenir>
+CRDs posées une fois, jamais mises à jour, jamais supprimées. Avant un upgrade : extraire, `apply --server-side`, puis `helm upgrade`.
+</Retenir>

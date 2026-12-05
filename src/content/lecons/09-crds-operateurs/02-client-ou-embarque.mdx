@@ -1,0 +1,71 @@
+---
+titre: "Opérateur du client ou opérateur embarqué ?"
+etape: 9
+ordre: 2
+objectif: "Décider quels opérateurs le chart embarque et lesquels doivent préexister chez le client, et éviter la course entre opérateur et ressources."
+commandes:
+  - c: "kubectl get crd | grep -E 'cert-manager|external-secrets|postgresql|nvidia'"
+    d: "les opérateurs déjà là, en 10 secondes"
+  - c: "kubectl get deploy -A | grep -iE 'operator|manager'"
+    d: "leurs contrôleurs, et leurs images donc leurs versions"
+quiz:
+  - q: "Le client a déjà cert-manager 1.14. Ton parapluie embarque cert-manager 1.16. Que fais-tu ?"
+    choix:
+      - "Installer le tien dans un autre namespace pour ne pas gêner"
+      - "Désactiver celui du chart et vérifier que la plateforme fonctionne avec la 1.14 du client"
+      - "Mettre à jour le cert-manager du client vers la 1.16"
+    bonne: 1
+    explication: "Une CRD est unique pour tout le cluster : deux cert-manager se disputent les mêmes types. On utilise celui du client, en vérifiant la matrice de versions. Le mettre à jour, c'est sa décision."
+  - q: "Une release installe un opérateur et ses ressources custom. Première tentative : `failed calling webhook … connection refused`. Deuxième : ça passe. Que se passe-t-il ?"
+    choix:
+      - "Une course : les ressources arrivent avant que le webhook de l'opérateur réponde"
+      - "Un problème réseau temporaire du cluster"
+      - "Le webhook a besoin d'un redémarrage après l'installation"
+    bonne: 0
+    explication: "L'opérateur n'est pas encore Ready quand Helm crée les ressources. Ça marche au second essai, ce qui est pire qu'une erreur franche. Solution : installer en deux temps."
+  - q: "Pourquoi le GPU Operator relève-t-il du client plutôt que du chart de la plateforme ?"
+    choix:
+      - "Parce qu'il est payant"
+      - "Parce que Helm ne sait pas l'installer"
+      - "Parce qu'il agit sur tous les nœuds avec des droits sur tout le cluster"
+    bonne: 2
+    explication: "Les opérateurs d'infrastructure ont des ClusterRoles larges et touchent tout le cluster. C'est le domaine du client, comme le cluster lui-même."
+---
+
+<Idee>
+Une CRD existe **une seule fois** pour tout le cluster. Les opérateurs d'infrastructure (certificats, secrets, GPU, monitoring) appartiennent donc au client et **préexistent**. Seuls les opérateurs propres à la plateforme voyagent dans le chart.
+</Idee>
+
+<Analogie>
+La salle a souvent **son propre pâtissier** : on ne fait pas venir le sien en plus, deux pâtissiers devant le même four se battent. Le traiteur n'amène que les spécialistes de **ses** plats, et les fait arriver avant les commandes qu'ils doivent traiter.
+</Analogie>
+
+```mermaid
+flowchart TD
+  %% scene: Infrastructure :: cert-manager, External Secrets, GPU Operator : partagés, cluster-wide. Ils sont chez le client, avec une matrice de versions supportées. :: INFRA, INFRA>CLI, CLI
+  %% scene: Le doublon :: Embarquer un second cert-manager : deux propriétaires pour la même CRD. Conflit. :: !DUP, !INFRA>DUP
+  %% scene: Applicatif :: Un opérateur PostgreSQL dédié à la plateforme voyage dans le parapluie. :: APP, APP>PH1, PH1
+  %% scene: La course :: Opérateur et ressources dans le même élan : le webhook ne répond pas encore. `failed calling webhook`. :: !PH1>RACE, !RACE
+  %% scene: En deux temps :: Opérateur d'abord, attendu avec `--wait`. Puis les ressources : le webhook répond. :: PH1>PH2, PH2
+  INFRA["<b>cert-manager, ESO, GPU</b><br/>infrastructure partagée"]:::moteur --> CLI["<b>Chez le client</b><br/>préexistant ✔"]:::ext
+  INFRA -.->|"aussi dans le chart"| DUP["<b>Deux cert-manager</b><br/>une CRD, deux maîtres ✘"]:::ko
+  APP["<b>Opérateur PostgreSQL</b><br/>dédié à la plateforme"]:::moteur --> PH1["<b>Phase 1 : l'opérateur</b><br/>helm --wait"]:::regle
+  PH1 -.->|"trop tôt"| RACE["<b>failed calling webhook</b><br/>course ✘"]:::ko
+  PH1 --> PH2["<b>Phase 2 : les ressources</b><br/>webhook prêt ✔"]:::cible
+```
+
+| Opérateur | Où il vit |
+|---|---|
+| cert-manager, External Secrets, GPU, monitoring | ✔ chez le client, préexistant |
+| base ou cache dédiés à la plateforme | ✔ dans le parapluie, souvent son namespace |
+| un second cert-manager dans le chart | ✘ deux propriétaires pour une CRD |
+
+Les opérateurs d'infrastructure ont des droits sur tout le cluster : c'est le **domaine du client**, comme les nœuds. Le chart, lui, doit fonctionner avec **leur** version.
+
+<Terrain>
+« Quels opérateurs avez-vous déjà, en quelle version ? » est une question de la première heure. `kubectl get crd` y répond en dix secondes ; les images des contrôleurs donnent les versions.
+</Terrain>
+
+<Retenir>
+Infrastructure partagée : chez le client, avec une matrice de versions. Applicatif : dans le chart, opérateur d'abord, ressources ensuite. Une erreur qui passe au second essai, c'est une course.
+</Retenir>

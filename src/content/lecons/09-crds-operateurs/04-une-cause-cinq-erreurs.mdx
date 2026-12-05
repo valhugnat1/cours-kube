@@ -1,0 +1,82 @@
+---
+titre: "Cinq erreurs, une cause : le décalage de versions"
+etape: 9
+ordre: 4
+objectif: "Reconnaître un bouquet d'erreurs de forme, remonter à un décalage de versions, et écrire un compte rendu qui commence par la cause."
+commandes:
+  - c: "helm list -n platform"
+    d: "la version du chart réellement déployée"
+  - c: "kubectl version"
+    d: "la version du cluster, pour les API dépréciées"
+  - c: "pluto detect-helm -n platform"
+    d: "les API dépréciées utilisées par les releases"
+quiz:
+  - q: "Après un `git pull` de l'outil qui génère les values, quatre composants cassent : clé refusée par le schéma, value `required` absente, champ élagué, image au tag vide. Premier geste ?"
+    choix:
+      - "Corriger les quatre erreurs une par une"
+      - "Relever en une passe les versions de l'outil, du chart, des opérateurs et des CRDs"
+      - "Réinstaller la plateforme de zéro"
+    bonne: 1
+    explication: "Des erreurs de forme simultanées sur des composants sans lien, juste après une action : c'est presque toujours un désaccord de version. On le vérifie avant toute correction locale."
+  - q: "Client en Kubernetes 1.30 : `no matches for kind HorizontalPodAutoscaler in version autoscaling/v2beta2`. De quoi s'agit-il ?"
+    choix:
+      - "Le chart utilise une API retirée de cette version de Kubernetes"
+      - "Il manque le metrics-server"
+      - "Il manque la CRD de l'HPA"
+    bonne: 0
+    explication: "Même famille de symptôme : la forme, pas le fonctionnement. Le chart a été écrit pour un cluster plus ancien. Les versions d'abord."
+  - q: "Quel début de compte rendu est le bon ?"
+    choix:
+      - "« Erreur de schéma sur api, puis required sur db, puis ImagePullBackOff sur router… »"
+      - "« Plusieurs composants instables, investigation en cours »"
+      - "« Outil de config à HEAD utilisé avec le chart 3.8.0 : clés renommées en 3.9 »"
+    bonne: 2
+    explication: "On écrit la cause, avec les versions, pas la liste des symptômes. Le lecteur sait quoi faire en une ligne."
+---
+
+<Idee>
+Quand plusieurs composants sans lien cassent **en même temps** sur la **forme** des objets (clé refusée, champ inconnu, image sans tag), la cause est presque toujours unique : deux briques qui ne sont pas à la même version.
+</Idee>
+
+<Analogie>
+Le traiteur reçoit les **nouveaux bons de commande**, édition 3.9, mais la cuisine suit encore les fiches 3.8. La pâtisserie ne trouve pas la case, le chef refuse un plat inconnu, un plat sort sans garniture. Cinq couacs, une seule cause : les bons et la cuisine n'ont pas la même édition.
+</Analogie>
+
+```mermaid
+flowchart TD
+  %% scene: Deux éditions :: L'outil de configuration est à HEAD, fait pour la 3.9. Le chart est épinglé en 3.8.0. :: OUT, OUT>VALS, VALS, CH
+  %% scene: Le bouquet :: Schéma qui refuse une clé, `required` sur une clé renommée, champ élagué, image au tag vide, migration en échec. :: VALS>CH, !CH>SYM, !SYM
+  %% scene: Les versions d'abord :: Ne rien corriger encore. Relever en une passe : chart, outil, opérateurs, CRDs, Kubernetes, Helm. :: SYM>METH, METH
+  %% scene: Tester l'hypothèse :: Aligner l'outil sur le chart et régénérer. Trois symptômes sur cinq disparaissent : c'était ça. :: METH>FIX, FIX
+  %% scene: Le reste :: Les deux symptômes qui restent sont de vrais problèmes, à traiter maintenant. :: FIX>RES, RES
+  OUT["<b>Outil de config à HEAD</b><br/>fait pour la 3.9"]:::ext --> VALS["<b>Values générées 3.9</b><br/>global.registry, router"]:::regle
+  VALS --> CH["<b>Chart épinglé 3.8.0</b><br/>attend imageRegistry"]:::regle
+  CH --> SYM["<b>Cinq erreurs de forme</b><br/>schéma, required, tag vide"]:::ko
+  SYM --> METH["<b>Relever les versions</b><br/>en une passe"]:::moteur
+  METH --> FIX["<b>Outil aligné sur 3.8</b><br/>3 erreurs sur 5 partent ✔"]:::cible
+  FIX --> RES["<b>2 vrais problèmes</b><br/>à traiter ensuite"]
+```
+
+## Forme ou fonctionnement ?
+
+| Symptôme | Piste |
+|---|---|
+| `additionalProperty not allowed`, `unknown field`, `required` | ✔ forme : versions d'abord |
+| `no matches for kind … v2beta2` | ✔ forme : API retirée sur ce cluster |
+| timeout, saturation, OOMKilled | ✘ fonctionnement : autre piste |
+
+## La méthode
+
+1. Lister les symptômes, message exact, **sans les interpréter**.
+2. Chercher le point commun : apparus ensemble ? après quelle action ?
+3. Relever **toutes** les versions en une passe.
+4. Tester l'hypothèse en alignant, **avant** toute correction locale.
+5. Écrire la cause, pas les symptômes.
+
+<Terrain>
+Une plateforme vivante a une **matrice de compatibilité** : chart, outil, opérateurs, Kubernetes. Si elle n'existe pas, tu la construis. Et en montant de version, on **retire** aussi : contournements de bugs corrigés, briques devenues défaut, fichiers expérimentaux.
+</Terrain>
+
+<Retenir>
+Plusieurs erreurs de forme en même temps : un désaccord de versions. Relève toutes les versions avant de corriger quoi que ce soit, et écris la cause en premier.
+</Retenir>

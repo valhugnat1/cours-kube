@@ -1,0 +1,90 @@
+---
+titre: "CRD et opérateur : un nouveau mot pour le cluster"
+etape: 9
+ordre: 1
+objectif: "Expliquer ce que sont une CRD, une ressource custom et un opérateur, et lire pourquoi une ressource custom n'avance pas."
+commandes:
+  - c: "kubectl get crd"
+    d: "tous les types ajoutés, donc les opérateurs présents"
+  - c: "kubectl describe certificate chat-tls -n platform"
+    d: "conditions et events écrits par l'opérateur"
+  - c: "kubectl -n cert-manager logs deploy/cert-manager --tail=100"
+    d: "ce que pense l'opérateur"
+quiz:
+  - q: "Une `Certificate` créée il y a 20 minutes n'a aucun champ `status`, ni condition ni event. Que soupçonnes-tu d'abord ?"
+    choix:
+      - "L'opérateur cert-manager est absent ou en panne : personne ne lit la ressource"
+      - "Le certificat est en cours d'émission, il faut attendre"
+      - "La CRD a refusé la ressource"
+    bonne: 0
+    explication: "Le status est écrit par l'opérateur. Une ressource acceptée mais sans aucun status, c'est que personne ne l'a lue. Une CRD qui refuse aurait empêché la création."
+  - q: "Tu ajoutes un champ dans une ressource custom. `kubectl apply` passe, mais le champ n'apparaît pas dans `kubectl get -o yaml`. Que s'est-il passé ?"
+    choix:
+      - "L'opérateur l'a effacé après l'avoir appliqué"
+      - "La CRD ne connaît pas ce champ et l'a élagué sans erreur"
+      - "kubectl masque les champs custom"
+    bonne: 1
+    explication: "Selon la CRD, un champ inconnu est rejeté ou silencieusement supprimé (pruning). Le second cas est traître : tu crois avoir configuré quelque chose qui n'existe pas."
+  - q: "Chez un client, `kubectl get crd` liste `clusters.postgresql.cnpg.io` et `externalsecrets.external-secrets.io`. Qu'en déduis-tu ?"
+    choix:
+      - "Que des bases PostgreSQL tournent déjà"
+      - "Rien, les CRDs sont livrées avec Kubernetes"
+      - "Que les types de CloudNativePG et d'External Secrets sont installés, donc probablement leurs opérateurs"
+    bonne: 2
+    explication: "Une CRD ajoute un type, elle ne crée aucune base. Elle signale qu'un opérateur a été installé : reste à vérifier qu'il tourne et en quelle version."
+---
+
+<Idee>
+Une **CRD** ajoute un nouveau type d'objet à l'API (un certificat, une base PostgreSQL). Un **opérateur** est le contrôleur qui lit ces objets et fabrique ce qu'ils décrivent. Sans lui, l'objet est accepté et ne fait rien.
+</Idee>
+
+<Analogie>
+Le traiteur ajoute au bon de commande une **nouvelle case** : « pièce montée ». C'est la CRD. Une commande de pièce montée (la ressource custom) ne sert à rien sans le **pâtissier spécialisé** qui la lit, la réalise et coche l'avancement sur le bon : l'opérateur et son `status`.
+</Analogie>
+
+## La carte de l'étape
+
+```mermaid
+flowchart TD
+  CRD["<b>CRD Certificate</b><br/>un type · cette leçon"]:::regle --> CR["<b>Certificate chat-tls</b><br/>spec écrit par le chart"]:::regle
+  CR --> OP["<b>Opérateur cert-manager</b><br/>du client ou à toi · leçon 2"]:::moteur
+  OP --> RES["<b>Secret TLS</b><br/>status Ready ✔"]:::cible
+  H["<b>Helm et les CRDs</b><br/>jamais à jour · leçon 3"]:::moteur -.-> CRD
+  V["<b>Versions en désaccord</b><br/>une cause · leçon 4"] -.-> OP
+```
+
+## Le même mécanisme qu'à l'étape 2
+
+Une ressource custom est un objet comme un autre : `get`, `describe`, `-o yaml` marchent. Tu écris le `spec`, l'opérateur écrit le `status`. C'est la boucle de réconciliation, pour des objets de plus haut niveau qu'un pod.
+
+| Opérateur | Tu écris | Il fabrique |
+|---|---|---|
+| cert-manager | `Certificate` | un Secret TLS, renouvelé |
+| External Secrets | `ExternalSecret` | un Secret copié du coffre |
+| CloudNativePG | `Cluster` | PostgreSQL en HA, sauvegardes |
+| GPU Operator | `ClusterPolicy` | drivers et device plugin des nœuds GPU |
+
+<Compare>
+<Cas ton="ok" titre="Opérateur présent">
+
+`status.conditions` rempli : `Ready: True`, ou un `reason` qui explique.
+
+</Cas>
+<Cas ton="ko" titre="Opérateur absent">
+
+Ressource acceptée, `status` vide pour toujours. Aucune erreur.
+
+</Cas>
+</Compare>
+
+<Terrain>
+Une ressource custom bloquée se lit toujours dans le même ordre : conditions, puis events, puis logs de l'opérateur.
+</Terrain>
+
+<Piege>
+Un champ inconnu de la CRD peut être **élagué** sans erreur. Après création, `kubectl get -o yaml` est la vérité, pas ton fichier.
+</Piege>
+
+<Retenir>
+La CRD ajoute un type, l'opérateur le fait vivre. Pas de `status`, pas d'opérateur. Pour lire une ressource bloquée : conditions, events, logs.
+</Retenir>

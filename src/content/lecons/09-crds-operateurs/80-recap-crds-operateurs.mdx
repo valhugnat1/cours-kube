@@ -1,0 +1,75 @@
+---
+titre: "Récap : un nouveau type, son opérateur, et leurs versions"
+etape: 9
+ordre: 80
+type: recap
+objectif: "Revoir toute l'étape sur un schéma : CRD, ressource custom, opérateur, Helm et les CRDs, server-side apply et décalage de versions."
+---
+
+Toute l'étape suit **une ressource custom**, un `Certificate`. Il lui faut un type déclaré (la CRD), un opérateur qui la lise, et une CRD à la bonne version. Chacun de ces trois maillons a son propriétaire et son mode de panne.
+
+Regarde les couleurs : le chart écrit des **ressources** (violet), mais ce sont des **opérateurs** (ambre) qui les font exister. Et les deux doivent parler la même version : c'est le fil rouge de l'étape. Lance le pas à pas avec ▶.
+
+```mermaid
+flowchart TD
+  %% scene: Un nouveau type :: La CRD ajoute `Certificate` à l'API. Elle existe une seule fois pour tout le cluster. :: CRD
+  %% scene: Le chart écrit :: Le chart crée une ressource `Certificate` : un spec, comme pour n'importe quel objet. :: CH, CH>CR, CR, CRD>CR
+  %% scene: L'opérateur lit :: L'opérateur du client lit la ressource et fabrique le Secret TLS. Il écrit le status : `Ready`. :: CR>OP, OP, OP>SEC, SEC
+  %% scene: Personne ne lit :: Opérateur absent ou en panne : ressource acceptée, status vide pour toujours. :: !OP, !CR>OP
+  %% scene: Trop tôt :: Opérateur et ressources dans la même release : le webhook ne répond pas encore. `failed calling webhook`. :: !WH, !CR>WH
+  %% scene: Helm et les CRDs :: À l'install, Helm pose `crds/`. À l'upgrade et à l'uninstall, il n'y touche plus. :: H, H>CRD
+  %% scene: La vieille CRD :: Le chart 3.9 écrit un nouveau champ, la CRD est restée en 3.8 : `unknown field` ou champ élagué. :: !CRD, !CR
+  %% scene: La procédure :: Extraire les CRDs de la version cible et les appliquer en server-side, avant `helm upgrade`. :: SSA, SSA>CRD, CRD
+  %% scene: Les propriétaires :: Le server-side apply sait qui a écrit chaque champ. `replicas` est à l'HPA : on le retire de son manifeste. :: SSA, HPA, HPA>SSA
+  %% scene: L'outil désaccordé :: L'outil de config à HEAD génère des values 3.9 pour un chart 3.8 : cinq erreurs de forme. :: !TOOL, !TOOL>CH
+  %% scene: Les versions d'abord :: Relever chart, outil, opérateurs, CRDs, Kubernetes en une passe. Aligner, puis écrire la cause. :: VER, VER>TOOL, VER>CH
+  CRD["<b>CRD certificates</b><br/>un type, cluster-wide"]:::regle
+  CH["<b>Chart platform 3.9</b><br/>écrit les ressources"]:::regle --> CR["<b>Certificate chat-tls</b><br/>spec, puis status"]:::regle
+  CRD --> CR
+  CR --> OP["<b>Opérateur cert-manager</b><br/>chez le client"]:::moteur
+  OP --> SEC["<b>Secret TLS</b><br/>Ready ✔"]:::cible
+  CR -.->|"trop tôt"| WH["<b>Webhook pas prêt</b><br/>failed calling webhook"]:::ko
+  H["<b>Helm</b><br/>crds/ posé une fois"]:::moteur -.-> CRD
+  SSA["<b>apply --server-side</b><br/>CRDs avant l'upgrade"]:::moteur --> CRD
+  HPA["<b>hpa-controller</b><br/>possède replicas"]:::moteur -.-> SSA
+  TOOL["<b>Outil de config à HEAD</b><br/>values pour la 3.9"]:::ext --> CH
+  VER["<b>Matrice de versions</b><br/>chart, outil, opérateurs"]:::moteur -.-> TOOL
+  VER -.-> CH
+```
+
+## Ce que tu sais faire maintenant
+
+- **Expliquer CRD et opérateur**, et lire une ressource qui n'avance pas. [Leçon 1](/l/09-crds-operateurs/01-crd-operateur/)
+- **Décider** quel opérateur préexiste chez le client et lequel voyage dans le chart. [Leçon 2](/l/09-crds-operateurs/02-client-ou-embarque/)
+- **Mettre à jour des CRDs** avant un upgrade, et lire un conflit de propriété. [Leçon 3](/l/09-crds-operateurs/03-crds-jamais-a-jour/)
+- **Remonter d'un bouquet d'erreurs à un décalage de versions.** [Leçon 4](/l/09-crds-operateurs/04-une-cause-cinq-erreurs/)
+
+## Les mots de l'étape
+
+| Mot | En une phrase | Chez le traiteur |
+|---|---|---|
+| CRD | Un nouveau type d'objet ajouté à l'API. | Une nouvelle case sur le bon de commande |
+| Ressource custom | Une instance de ce type, avec un spec et un status. | Une commande de pièce montée |
+| Opérateur | Le contrôleur qui lit ces ressources et fabrique le résultat. | Le pâtissier spécialisé |
+| `status.conditions` | L'avancement écrit par l'opérateur. | Les cases cochées par le pâtissier |
+| Pruning | Un champ inconnu de la CRD supprimé sans erreur. | L'option sans case, oubliée en silence |
+| Webhook | Le point de contrôle de l'opérateur, appelé par l'API. | Le pâtissier qui valide chaque commande |
+| `crds/` | Le dossier de CRDs que Helm pose une fois. | Le formulaire imprimé à l'ouverture |
+| Server-side apply | La fusion faite par l'API server, qui retient qui possède quel champ. | Chaque réglage a son responsable |
+| Field manager | L'outil ou le contrôleur propriétaire d'un champ. | Le chef de partie qui tient le thermostat |
+| Décalage de versions | Deux briques qui ne sont pas à la même édition. | Bons 3.9, cuisine 3.8 |
+| Matrice de compatibilité | Les versions qui marchent ensemble. | La table des éditions compatibles |
+
+## Où tu en es dans la partie B
+
+```mermaid
+flowchart TD
+  E7["<b>✓ Étapes 7 et 8</b><br/>Helm, parapluie, values"]:::cible --> E9["<b>✓ Étape 9</b><br/>CRDs, opérateurs, versions"]:::cible
+  E9 --> E10["<b>Étape 10</b><br/>multi-environnement"]
+```
+
+Tu sais ce qui est au client (les opérateurs d'infrastructure) et ce qui est à toi. L'étape 10 généralise cette frontière : GKE, OpenShift, on-prem, air-gapped, ce que chaque environnement fournit, et ce qu'il faut demander.
+
+<Retenir>
+La CRD déclare, l'opérateur fait exister. Les opérateurs d'infrastructure sont au client, Helm ne met jamais les CRDs à jour, et plusieurs erreurs de forme à la fois se lisent d'abord comme un désaccord de versions.
+</Retenir>
