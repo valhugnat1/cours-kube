@@ -1,0 +1,87 @@
+---
+titre: "Install, upgrade, rollback : la vie d'une release"
+etape: 7
+ordre: 3
+objectif: "Dire ce qu'un upgrade garde et écrase, pourquoi --atomic est le réflexe en production, et comment débloquer une release coincée."
+commandes:
+  - c: "helm history api -n platform"
+    d: "les révisions et leur statut (deployed, failed, pending)"
+  - c: "helm rollback api 2 -n platform"
+    d: "réappliquer la révision 2"
+  - c: "helm get values api -n platform"
+    d: "les values fournies à la dernière révision"
+quiz:
+  - q: "Un admin a passé à la main un Deployment à 5 réplicas. Le chart fixe `replicas: 2`. Que devient ce réglage au prochain `helm upgrade` ?"
+    choix:
+      - "Il est conservé, Helm respecte les changements manuels"
+      - "Il est écrasé : le chart définit ce champ, il revient à 2"
+      - "L'upgrade échoue sur un conflit"
+    bonne: 1
+    explication: "Le three-way merge garde une modification manuelle sur un champ que le chart ignore, et écrase celle sur un champ que le chart définit. replicas est défini par le chart."
+  - q: "Tu lances `helm upgrade --atomic --timeout 5m`. La migration de base de la nouvelle version prend 8 minutes. Que se passe-t-il ?"
+    choix:
+      - "Le déploiement est annulé par un rollback automatique, alors qu'il allait réussir"
+      - "Helm attend la fin de la migration quoi qu'il arrive"
+      - "La migration est interrompue mais l'upgrade est marqué réussi"
+    bonne: 0
+    explication: "--atomic attend que tout soit prêt dans la limite du timeout, sinon il revient en arrière. Le timeout doit couvrir la durée réelle des migrations."
+  - q: "Un `helm upgrade` refuse de partir : `another operation (install/upgrade/rollback) is in progress`. Personne d'autre ne déploie. Que fais-tu ?"
+    choix:
+      - "`helm uninstall` puis réinstaller"
+      - "Relancer le même upgrade avec `--force`"
+      - "`helm rollback` vers la dernière révision deployed : un upgrade interrompu a laissé la release en pending"
+    bonne: 2
+    explication: "Un Ctrl-C ou un timeout de CI laisse la release en pending-upgrade. Le rollback la débloque. Désinstaller supprimerait tout, PVC compris."
+  - q: "Sans `--wait`, `helm upgrade` dit succès alors que les nouveaux pods sont en CrashLoopBackOff. Pourquoi ?"
+    choix:
+      - "Helm ne lit pas les statuts des pods en CrashLoop"
+      - "Sans --wait, le succès veut dire : l'API a accepté les objets"
+      - "Le CrashLoop vient d'un autre chart"
+    bonne: 1
+    explication: "Par défaut Helm s'arrête dès que l'API server a accepté les manifestes. --wait (ou --atomic) attend que les pods soient Ready."
+---
+
+<Idee>
+Chaque `install` ou `upgrade` crée une **révision** de la release. Un upgrade compare l'ancien rendu, le nouveau et l'état réel du cluster. Un **rollback** réapplique une révision précédente.
+</Idee>
+
+<Analogie>
+Le carnet du traiteur note chaque service : n°1 la recette d'origine, n°2 plus de sel, n°3 sans gluten. Si le n°3 rate, il **ressert la recette du n°2**. Si un serveur a ajouté des fleurs sur une table, il les laisse ; s'il a changé un plat de la recette, il le remplace.
+</Analogie>
+
+```mermaid
+flowchart TD
+  %% scene: Install :: `helm install` crée la révision 1, rangée dans un Secret. :: R1
+  %% scene: Upgrade :: Chaque upgrade crée une révision. La précédente passe en `superseded`. :: R1>R2, R2
+  %% scene: Upgrade atomique :: La révision 3 change l'image. `--atomic` attend que les pods soient Ready. :: R2>R3, R3
+  %% scene: Échec :: Les pods ne sont pas Ready avant le timeout : la révision 3 passe en `failed`. :: !R3>F, !F
+  %% scene: Retour arrière :: `--atomic` lance le rollback : une révision 4 au contenu de la 2. Le service continue. :: F>RB, RB, RB>R2
+  R1["<b>Révision 1</b><br/>install, image 2.10"]:::regle --> R2["<b>Révision 2</b><br/>upgrade, image 2.11"]:::regle
+  R2 --> R3["<b>Révision 3</b><br/>upgrade --atomic, 2.12"]:::moteur
+  R3 --> F["<b>Pods pas Ready</b><br/>timeout dépassé"]:::ko
+  F --> RB["<b>Révision 4 : rollback</b><br/>contenu de la 2 ✔"]:::cible
+  RB -.->|"même contenu"| R2
+```
+
+## Ce que garde un upgrade
+
+Helm compare trois choses : l'ancien rendu, le nouveau, et l'état réel. C'est le **three-way merge**.
+
+| Modification faite à la main | Au prochain upgrade |
+|---|---|
+| Une annotation que le chart ne définit pas | ✔ conservée |
+| `replicas`, l'image : définis par le chart | ✘ écrasée |
+
+## Les options qui changent tout
+
+- `--wait` : attend que les pods soient Ready. Sans lui, « succès » veut dire « l'API a accepté les objets », même si tout crashe ensuite.
+- `--atomic` : `--wait` plus rollback automatique en cas d'échec. Le réflexe en production, avec un `--timeout` qui couvre la durée réelle des migrations (5 min par défaut).
+- `--force` : supprime et recrée les objets, donc coupe le service. Jamais dans un script.
+
+<Piege>
+Un upgrade interrompu (Ctrl-C, timeout de CI) laisse la release en `pending-upgrade` : plus aucun upgrade ne passe. Le déblocage, c'est `helm rollback` vers la dernière révision `deployed`.
+</Piege>
+
+<Retenir>
+Un upgrade écrase ce que le chart définit et garde le reste. En production : `--atomic` avec un timeout mesuré. Une release `pending` se débloque par un rollback.
+</Retenir>

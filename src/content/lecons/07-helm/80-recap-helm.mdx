@@ -1,0 +1,79 @@
+---
+titre: "Récap : d'une fiche recette à une release qui tourne"
+etape: 7
+ordre: 80
+type: recap
+objectif: "Revoir toute l'étape sur un schéma : chart, values, rendu, révisions, hooks, test et rollback."
+---
+
+Toute l'étape suit **un `helm upgrade`**. Des values entrent dans des templates, Helm rend du texte, l'envoie au cluster, note une révision, puis s'en va. Tout ce qui doit arriver avant, après ou en cas d'échec, il faut le lui demander.
+
+Regarde les couleurs : ce qui est **écrit** (violet : chart, values, release) n'agit que quand **Helm le lance** (ambre). Et Helm ne revient jamais tout seul : c'est le fil rouge de l'étape. Lance le pas à pas avec ▶.
+
+```mermaid
+flowchart TD
+  %% scene: Le classeur :: Le chart est publié, versionné, dans un registre OCI. Le client épingle une version. :: REG, REG>CH, CH
+  %% scene: La commande :: Les values du client passent d'abord par le schéma : un type faux est refusé tout de suite. :: VAL, VAL>SCH, SCH
+  %% scene: Le rendu :: Helm remplit les trous des templates avec les values et produit du texte. Une indentation fausse le casse. :: CH>H, SCH>H, H
+  %% scene: La mise en place :: Le hook `pre-upgrade` lance la migration avant les pods. S'il échoue, tout s'arrête là. :: H>HK, HK, HK>API
+  %% scene: L'envoi :: Helm envoie les objets à l'API server. Three-way merge : ce que le chart définit est écrasé, le reste gardé. :: H>API, API, API>OBJ, OBJ
+  %% scene: La mémoire :: Helm range la révision dans un Secret du namespace : manifeste rendu, values, statut. :: H>REL, REL
+  %% scene: Attendre :: Avec `--atomic`, Helm attend que les pods soient Ready, dans la limite du timeout. :: OBJ, H>OBJ
+  %% scene: Raté :: Pas Ready à temps, ou selector modifié (`field is immutable`) : la révision passe en `failed`. :: !OBJ, !KO, !OBJ>KO
+  %% scene: Le retour :: `--atomic` lance un rollback : nouvelle révision, contenu de la précédente. Une release `pending` se débloque pareil. :: KO>RB, RB, RB>REL
+  %% scene: La dégustation :: `helm test` lance un pod qui appelle le Service et prouve que l'installation répond. :: T, T>OBJ
+  %% scene: Et après :: Helm est parti. Un objet supprimé à la main ne reviendra pas : il faudra relancer un upgrade. :: H, OBJ
+  REG["<b>Registre OCI</b><br/>charts/api:1.4.2"]:::ext --> CH["<b>Chart api</b><br/>templates, _helpers"]:::regle
+  VAL["<b>Values du client</b><br/>-f prod.yaml"]:::ext --> SCH["<b>values.schema.json</b><br/>refuse les types faux"]:::regle
+  CH --> H["<b>helm upgrade --atomic</b><br/>rend, applique, part"]:::moteur
+  SCH --> H
+  H --> HK["<b>Hook pre-upgrade</b><br/>Job migrate"]:::moteur
+  HK --> API["<b>API server</b><br/>accepte les objets"]:::moteur
+  H --> API
+  API --> OBJ["<b>Deployment, Service</b><br/>pods api 2.12"]:::cible
+  H --> REL["<b>Release, révision N</b><br/>Secret du namespace"]:::regle
+  H -.->|"attend Ready"| OBJ
+  OBJ --> KO["<b>Révision failed</b><br/>timeout, immutable"]:::ko
+  KO --> RB["<b>helm rollback</b><br/>contenu précédent"]:::moteur
+  RB --> REL
+  T["<b>helm test</b><br/>pod de test"]:::moteur --> OBJ
+```
+
+## Ce que tu sais faire maintenant
+
+- **Dire ce que sont chart, values et release**, et où Helm garde sa mémoire. [Leçon 1](/l/07-helm/01-chart-values-release/)
+- **Expliquer le rendu** et les conventions qui évitent les pannes d'upgrade. [Leçon 2](/l/07-helm/02-template-texte-a-trous/)
+- **Prévoir ce qu'un upgrade garde ou écrase**, et débloquer une release. [Leçon 3](/l/07-helm/03-vie-release/)
+- **Livrer un chart** avec hook, test, schéma et version. [Leçon 4](/l/07-helm/04-livrer-un-chart/)
+
+## Les mots de l'étape
+
+| Mot | En une phrase | Chez le traiteur |
+|---|---|---|
+| Chart | Un paquet de templates, de values par défaut et de métadonnées. | La fiche recette |
+| Values | Les réglages injectés dans les templates. | La commande du client |
+| Template | Un manifeste à trous, rendu en texte. | La recette avec des quantités à remplir |
+| `_helpers.tpl` | Les templates nommés partagés par tout le chart. | Les sous-recettes (pâte, sauce) |
+| Release | Une installation nommée d'un chart, dans un namespace. | Un service, le mariage Dupont |
+| Révision | Une version de la release, gardée dans un Secret. | Une ligne du carnet de service |
+| Three-way merge | Ancien rendu, nouveau rendu et état réel comparés. | Garder les fleurs, remplacer le plat |
+| `--atomic` | Attendre que tout soit prêt, sinon revenir en arrière. | Goûter avant de servir, sinon resservir l'ancien |
+| Rollback | Réappliquer une révision précédente. | Resservir la recette du n°2 |
+| Hook | Une tâche lancée à un moment précis du cycle. | La mise en place |
+| `helm test` | Un pod qui vérifie que l'installation répond. | La dégustation |
+| `values.schema.json` | La validation des values avant rendu. | Le bon de commande à cases |
+
+## Où tu en es dans la partie B
+
+```mermaid
+flowchart TD
+  E7["<b>✓ Étape 7</b><br/>Helm fondamentaux"]:::cible --> E8["<b>Étape 8</b><br/>chart parapluie, values"]
+  E8 --> E9["<b>Étape 9</b><br/>CRDs, opérateurs, versions"]
+  E9 --> E10["<b>Étape 10</b><br/>multi-environnement"]
+```
+
+Tu sais ce qu'est un chart et ce que fait Helm. L'étape 8 passe à l'échelle de la plateforme : un chart **parapluie** qui en regroupe des dizaines, et des values empilées par client.
+
+<Retenir>
+Helm rend des templates avec des values, applique, note une révision, puis part. `--atomic` avec un timeout réaliste, un hook pour les migrations, un rollback pour revenir. Rien n'est maintenu sans contrôleur.
+</Retenir>
