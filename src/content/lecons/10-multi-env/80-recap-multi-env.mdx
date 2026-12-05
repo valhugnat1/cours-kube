@@ -1,0 +1,81 @@
+---
+titre: "Récap : un chart, quatre salles, une pile par client"
+etape: 10
+ordre: 80
+type: recap
+objectif: "Revoir toute l'étape sur un schéma : la frontière chart et client, GKE, OpenShift, on-prem, air-gapped, la visite technique et les briques."
+---
+
+Toute l'étape suit **un même parapluie** livré chez des clients différents. Le chart ne change pas : ce qui change, c'est ce que le cluster fournit, interdit ou empêche d'atteindre. La visite technique le constate, une brique de values y répond.
+
+Regarde les couleurs : ce que le **client fournit** (bleu) décide de la **brique** que tu empiles (violet). Le fil rouge de toute la partie B est là : le chart déploie, la salle fournit, et ce qui manque se signale. Lance le pas à pas avec ▶.
+
+```mermaid
+flowchart TD
+  %% scene: La visite :: Avant de promettre, les commandes de découverte sur le cluster du client. Le reste se demande. :: CL, CL>Q, Q
+  %% scene: La ligne :: Le chart déploie des workloads. Stockage, LoadBalancer, GPU, registre, opérateurs partagés : au client. :: CH, CH>CL
+  %% scene: Côté client :: PVC Pending, LB pending, x509, pas de GPU : on le prouve en une commande, on ne contourne pas. :: !CL, !KO, !CL>KO
+  %% scene: GKE :: Tout est fourni, avec un règlement : Autopilot limite les pods, disques zonaux, mises à jour automatiques. :: Q>GKE, GKE, GKE>BG, BG
+  %% scene: OpenShift :: UID attribué par le namespace, Routes, opérateurs OLM : la brique met l'UID à null et rend une Route. :: Q>OS, OS, OS>BO, BO
+  %% scene: On-prem :: Rien n'est fourni : NodePort, classe nommée, CA d'entreprise, HA à annoncer honnêtement. :: Q>OP, OP, OP>BP, BP
+  %% scene: Air-gapped :: Rien ne sort : images copiées par digest, CA interne, inférence locale, télémétrie coupée. :: Q>AG, AG, AG>BA, BA
+  %% scene: La pile :: Socle, briques combinées, fichier client. Aucun fichier sur mesure qui mélange les dimensions. :: BG>PILE, BO>PILE, BP>PILE, BA>PILE, PILE
+  %% scene: L'installation :: Une pile par client, un compte rendu qui marque ce qui reste à vérifier. :: PILE>INST, INST
+  CH["<b>Chart parapluie</b><br/>le même partout"]:::regle --> CL["<b>Cluster du client</b><br/>ce qu'il fournit"]:::ext
+  CL -.->|"manque"| KO["<b>PVC Pending, LB pending</b><br/>x509, pas de GPU ✘"]:::ko
+  CL --> Q["<b>Visite technique</b><br/>commandes, questions"]:::moteur
+  Q --> GKE["<b>GKE</b><br/>équipé, règlement"]:::ext
+  Q --> OS["<b>OpenShift</b><br/>SCC, Routes, OLM"]:::ext
+  GKE --> BG["<b>gke.yaml</b><br/>classe, identité"]:::regle
+  OS --> BO["<b>openshift.yaml</b><br/>UID null, Route"]:::regle
+  BG ~~~ OP
+  BO ~~~ AG
+  Q --> OP["<b>On-prem</b><br/>rien de fourni"]:::ext
+  Q --> AG["<b>Air-gapped</b><br/>rien ne sort"]:::ext
+  OP --> BP["<b>onprem.yaml</b><br/>NodePort, CA"]:::regle
+  AG --> BA["<b>airgap.yaml</b><br/>miroir, inférence locale"]:::regle
+  BP --> PILE["<b>Pile du client</b><br/>socle + briques + client"]:::moteur
+  BA --> PILE
+  BG --> PILE
+  BO --> PILE
+  PILE --> INST["<b>Installation</b><br/>à vérifier, marqué ✔"]:::cible
+```
+
+## Ce que tu sais faire maintenant
+
+- **Tracer la frontière** chart et client, et signaler un problème côté client. [Leçon 1](/l/10-multi-env/01-chart-deploie-client-fournit/)
+- **Dire ce que GKE fournit** et ce qu'impose son règlement. [Leçon 2](/l/10-multi-env/02-gke-salle-equipee/)
+- **Adapter le chart** à OpenShift et à un cluster on-prem nu. [Leçon 3](/l/10-multi-env/03-openshift-on-prem/)
+- **Préparer un air-gapped** : ce qui sort, et comment s'en passer. [Leçon 4](/l/10-multi-env/04-air-gapped/)
+- **Mener une visite technique** et en tirer une pile de briques. [Leçon 5](/l/10-multi-env/05-visite-technique/)
+
+## Les mots de l'étape
+
+| Mot | En une phrase | Chez le traiteur |
+|---|---|---|
+| Frontière de responsabilité | Le chart déploie, le client fournit l'infrastructure. | Les plats contre la salle |
+| Autopilot | GKE où Google gère les nœuds et limite les pods. | La formule hôtel, sans réchaud perso |
+| Workload Identity | Un ServiceAccount lié à un compte Google, sans clé. | Le badge du personnel de l'hôtel |
+| SCC | Les règles de sécurité d'OpenShift, UID attribué. | Le règlement de la salle municipale |
+| Route | L'objet d'entrée natif d'OpenShift. | L'entrée imposée par la salle |
+| OLM | Le gestionnaire d'opérateurs d'OpenShift. | Le pâtissier fourni par la mairie |
+| On-prem | Un cluster dans les murs du client, souvent nu. | La salle vide |
+| Air-gapped | Aucun flux sortant. | L'île sans livraison |
+| Pull-through | Un registre qui sert de cache de l'amont. | L'épicerie locale |
+| Digest | L'empreinte exacte d'une image, qui ne bouge pas. | Le numéro de lot |
+| Visite technique | Les commandes et questions de découverte. | La visite de la salle |
+| Brique | Le fichier de values d'une dimension d'environnement. | La fiche salle |
+
+## Où tu en es dans la partie B
+
+```mermaid
+flowchart TD
+  E7["<b>✓ Étapes 7 à 9</b><br/>Helm, parapluie, opérateurs"]:::cible --> E10["<b>✓ Étape 10</b><br/>multi-environnement"]:::cible
+  E10 --> C["<b>Partie C</b><br/>la plateforme LLM, plan par plan"]
+```
+
+La partie B est finie : tu sais comment la plateforme est emballée et livrée chez des clients différents. La partie C ouvre le paquet : ce que contient la plateforme LLM, plan par plan, de l'entrée aux données.
+
+<Retenir>
+Le chart déploie, le client fournit. Constate avant de promettre, réponds à chaque différence par une brique, signale ce qui manque avec la commande qui le prouve. En air-gapped, ce qui n'a pas été copié n'existe pas.
+</Retenir>

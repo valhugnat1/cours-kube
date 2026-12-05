@@ -1,0 +1,88 @@
+---
+titre: "Le chart déploie, le client fournit"
+etape: 10
+ordre: 1
+objectif: "Tracer la frontière entre ce que fait le chart et ce que fournit le client, et formuler un problème côté client avec la commande qui le prouve."
+commandes:
+  - c: "kubectl get storageclass"
+    d: "le catalogue de disques du client, et sa classe par défaut"
+  - c: "kubectl get svc -A | grep pending"
+    d: "les LoadBalancer que personne n'implémente"
+  - c: "kubectl describe pod <nom> | tail -5"
+    d: "les events : Pending faute de GPU, x509 sur le registre"
+quiz:
+  - q: "Chez un client on-prem, le Service LoadBalancer de la plateforme reste en `<pending>`. De quel côté est le problème ?"
+    choix:
+      - "Côté chart : il manque une annotation"
+      - "Côté client : personne n'implémente les LoadBalancer. MetalLB, un LB externe, ou NodePort dans la brique on-prem"
+      - "Côté Helm : l'install n'a pas attendu assez longtemps"
+    bonne: 1
+    explication: "Le chart demande un LoadBalancer, il ne le fabrique pas. Sans cloud ni MetalLB, personne ne répond. On le signale, et on prévoit NodePort dans la brique."
+  - q: "Les pods ne démarrent pas : `x509: certificate signed by unknown authority` en tirant l'image du registre interne. Qui corrige ?"
+    choix:
+      - "Le client : c'est le nœud (containerd) qui doit connaître la CA de son registre"
+      - "Toi, en ajoutant la CA dans les values du chart"
+      - "Toi, en passant le registre en HTTP"
+    bonne: 0
+    explication: "Le pull d'image est fait par le runtime du nœud, pas par le pod. La CA doit être installée sur les nœuds : c'est l'infrastructure du client. On le signale, on ne le contourne pas."
+  - q: "Lequel de ces éléments relève du chart de la plateforme ?"
+    choix:
+      - "Le driver CSI du stockage"
+      - "Les drivers NVIDIA des nœuds GPU"
+      - "Les NetworkPolicy et les PVC de la plateforme"
+    bonne: 2
+    explication: "Le chart crée les objets namespacés de ses workloads : PVC, NetworkPolicy, ServiceAccounts. Le stockage et les GPU qui les servent sont au client."
+---
+
+<Idee>
+Un chart **déploie des workloads** sur un cluster qui existe. Le cluster, ses nœuds et GPU, la StorageClass, le LoadBalancer, le registre, les opérateurs partagés : c'est **le client** qui les fournit.
+</Idee>
+
+<Analogie>
+Le traiteur apporte **les plats et le service**. La **salle** fournit la cuisine, l'électricité, l'eau, les tables. Si le four ne chauffe pas, on ne le répare pas en changeant la recette : on le **signale** à la salle. Cette étape fait le tour des salles.
+</Analogie>
+
+## La carte de l'étape
+
+```mermaid
+flowchart TD
+  CH["<b>Ton chart</b><br/>workloads · cette leçon"]:::regle --> CL["<b>Ce que fournit le client</b><br/>disques, LB, GPU · cette leçon"]:::ext
+  Q["<b>Visite technique</b><br/>questions, briques · leçon 5"]:::moteur --> CL
+  CL --> GKE["<b>GKE</b><br/>la salle équipée · leçon 2"]:::cible
+  CL --> OS["<b>OpenShift, on-prem</b><br/>interdit ou absent · leçon 3"]:::cible
+  OS ~~~ AG
+  CL --> AG["<b>Air-gapped</b><br/>rien ne sort · leçon 4"]:::cible
+```
+
+## La ligne
+
+| Le chart demande | Le client fournit |
+|---|---|
+| un PVC d'une StorageClass | la classe et son driver CSI |
+| un Service LoadBalancer | l'implémentation : cloud, MetalLB |
+| `nvidia.com/gpu` | les nœuds GPU, drivers, GPU Operator |
+| une image du registre | le registre, sa CA sur les nœuds |
+| des `Certificate` | cert-manager (étape 9) |
+
+Le chart crée ses Deployments, Services, PVC, Ingress, NetworkPolicy, ServiceAccounts. Le reste existe avant lui, ou n'existe pas.
+
+<Compare>
+<Cas ton="ok" titre="Signaler">
+
+« PVC `Pending` : `kubectl get sc` ne montre aucune classe par défaut. »
+
+</Cas>
+<Cas ton="ko" titre="Contourner">
+
+Un `hostPath` glissé dans les values pour « faire marcher ».
+
+</Cas>
+</Compare>
+
+<Terrain>
+Quatre problèmes reviennent sans cesse côté client : PVC `Pending`, LoadBalancer `<pending>`, `x509` sur le registre, pod `Pending` faute de GPU. Chacun se prouve en une commande.
+</Terrain>
+
+<Retenir>
+Face à un « ça ne marche pas », la première question est : de quel côté de la ligne ? Côté client, on signale avec la commande qui le prouve, on ne contourne pas dans les values.
+</Retenir>

@@ -1,0 +1,84 @@
+---
+titre: "Hors du cloud : interdit sur OpenShift, absent on-prem"
+etape: 10
+ordre: 3
+objectif: "Dire ce qu'OpenShift interdit, ce qu'un cluster on-prem ne fournit pas, et comment une brique de values y répond."
+commandes:
+  - c: "oc get csv -A"
+    d: "OpenShift : les opérateurs installés par OLM et leurs versions"
+  - c: "kubectl get ingressclass"
+    d: "le controller d'entrée fourni, s'il y en a un"
+  - c: "kubectl -n kube-system get cm coredns -o yaml"
+    d: "le domaine DNS du cluster, pas toujours cluster.local"
+quiz:
+  - q: "Sur OpenShift, les pods sont refusés par la SCC. Les values du chart fixent `runAsUser: 1000`. Que fais-tu ?"
+    choix:
+      - "Demander la SCC privileged pour la plateforme"
+      - "Mettre `runAsUser` et `fsGroup` à null dans la brique OpenShift : l'UID est attribué par le namespace"
+      - "Passer `runAsUser` à 0"
+    bonne: 1
+    explication: "OpenShift attribue un UID arbitraire par namespace. Le chart ne doit pas en fixer. Une SCC privileged se demande seulement pour un vrai besoin, rare."
+  - q: "Un client OpenShift a installé cert-manager par OperatorHub. Ton chart a été testé avec le chart Helm upstream. Que vérifies-tu ?"
+    choix:
+      - "Rien : c'est le même logiciel"
+      - "Que cert-manager tourne dans le namespace de la plateforme"
+      - "La version et les CRDs de l'opérateur OLM, qui suit son propre calendrier"
+    bonne: 2
+    explication: "Même opérateur, versions et CRDs différentes. C'est le décalage de versions de l'étape 9 : `oc get csv -A` d'abord."
+  - q: "Sur un kubeadm on-prem, un pod reste `Pending` faute de CPU. Sur GKE, le même cas s'était réglé seul. Pourquoi ?"
+    choix:
+      - "Sur l'on-prem, pas d'autoscaler de nœuds : rien n'ajoutera de capacité"
+      - "Le scheduler est plus lent on-prem"
+      - "Les requests sont ignorées sur kubeadm"
+    bonne: 0
+    explication: "GKE ajoute des nœuds quand des pods attendent. On-prem, la capacité est fixe : un Pending faute de ressources ne se résorbe jamais seul."
+---
+
+<Idee>
+Hors du cloud managé, deux surprises. Sur **OpenShift**, beaucoup est **interdit** par défaut (pas d'UID fixé, pas de root). Sur un cluster **on-prem**, beaucoup est **absent** (pas de LoadBalancer, pas de classe de stockage par défaut). Une brique de values y répond.
+</Idee>
+
+<Analogie>
+**OpenShift**, c'est la salle municipale **au règlement strict** : pas de flamme vive, et le badge t'est attribué à l'entrée. **L'on-prem**, c'est la **salle vide** : quatre murs, le reste est à apporter ou à demander.
+</Analogie>
+
+```mermaid
+flowchart TD
+  %% scene: Le même chart :: Les values par défaut fixent un UID et rendent un Ingress nginx avec un Service LoadBalancer. :: CH
+  %% scene: Le règlement :: OpenShift attribue l'UID lui-même. Un UID fixé : pod refusé par la SCC. :: CH>OS, OS, !OS>K1, !K1
+  %% scene: La salle vide :: Sur kubeadm, rien n'implémente les LoadBalancer et aucune classe n'est par défaut. :: CH>OP, OP, !OP>K2, !K2
+  %% scene: Les briques :: `openshift.yaml` met l'UID à null et rend une Route. `onprem.yaml` passe en NodePort et nomme la classe. :: K1>B1, B1, K2>B2, B2
+  CH["<b>Chart, valeurs par défaut</b><br/>UID 1000, LoadBalancer"]:::regle --> OS["<b>OpenShift</b><br/>SCC restricted-v2"]:::moteur
+  CH --> OP["<b>kubeadm on-prem</b><br/>rien n'est fourni"]:::moteur
+  OS --> K1["<b>UID fixé</b><br/>pod refusé ✘"]:::ko
+  OP --> K2["<b>LB pending, PVC Pending</b><br/>personne ne répond ✘"]:::ko
+  K1 --> B1["<b>openshift.yaml</b><br/>UID null, Route ✔"]:::cible
+  K2 --> B2["<b>onprem.yaml</b><br/>NodePort, classe ✔"]:::cible
+```
+
+## OpenShift : le règlement
+
+- **SCC** : un UID arbitraire par namespace. Ne pas fixer `runAsUser` ni `fsGroup`, et des images qui tournent sous n'importe quel UID.
+- **Routes** : un Ingress de classe `openshift-default` devient une Route, et ses annotations nginx sont perdues.
+- **OLM** : les opérateurs viennent d'OperatorHub, avec leurs propres versions.
+- Un besoin de root se **demande** à l'admin, il ne se contourne pas.
+
+## On-prem : ce qui manque souvent
+
+| Absent | Symptôme |
+|---|---|
+| implémentation LoadBalancer | ✘ `<pending>` pour toujours |
+| StorageClass par défaut | ✘ PVC `Pending` |
+| CA d'entreprise | ✘ `x509` vers registre, IdP, proxy |
+| autoscaler de nœuds | ✘ pod `Pending` qui ne se résorbe jamais |
+| assez de nœuds | ✘ HA sur le papier |
+
+kubeadm ne fournit rien, RKE2 apporte ingress-nginx, k3s apporte Traefik et un stockage local au nœud.
+
+<Terrain>
+Avec peu de nœuds, l'anti-affinité stricte devient impossible et la haute disponibilité reste théorique. Il faut le **dire** au client, pas le découvrir en prod.
+</Terrain>
+
+<Retenir>
+OpenShift interdit, l'on-prem ne fournit pas. Dans les deux cas, une brique de values s'adapte, et ce qui manque au cluster se signale.
+</Retenir>

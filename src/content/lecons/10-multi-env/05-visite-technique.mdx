@@ -1,0 +1,83 @@
+---
+titre: "La visite technique : des questions, puis des briques"
+etape: 10
+ordre: 5
+objectif: "Mener la découverte technique d'un cluster client, en tirer les briques de values, et écrire un compte rendu qui marque ce qui reste à vérifier."
+commandes:
+  - c: "kubectl version"
+    d: "la version du cluster, pour la matrice de compatibilité"
+  - c: "kubectl get sc,ingressclass,crd"
+    d: "stockage, entrée et opérateurs déjà présents"
+  - c: "kubectl auth can-i --list -n platform"
+    d: "tes droits réels dans le namespace cible"
+  - c: "kubectl get resourcequota,limitrange -n platform"
+    d: "les limites qui modifieront ou refuseront tes pods"
+quiz:
+  - q: "Un commercial te demande si l'installation chez un client on-prem prendra une semaine. Tu n'as jamais vu le cluster. Que fais-tu ?"
+    choix:
+      - "Tu confirmes une semaine, c'est le délai habituel"
+      - "Tu demandes une visite technique : les commandes de découverte d'abord, l'estimation ensuite"
+      - "Tu proposes de commencer l'install pour voir"
+    bonne: 1
+    explication: "Pas de StorageClass, pas de LoadBalancer, une CA d'entreprise, peu de nœuds : chacun change le délai. On constate avant de promettre."
+  - q: "Le client est sur OpenShift, air-gapped, avec des GPU. Comment construis-tu sa pile de values ?"
+    choix:
+      - "Base, puis `openshift.yaml`, `airgap.yaml`, `gpu.yaml`, puis ses fichiers client"
+      - "Un fichier `openshift-airgap-gpu.yaml` écrit pour lui"
+      - "Tout dans son `prod.yaml`"
+    bonne: 0
+    explication: "Une brique par dimension, combinées. Un fichier qui mélange trois dimensions ne resservira jamais et divergera."
+  - q: "Laquelle de ces informations ne sortira d'aucune commande, et se demande ?"
+    choix:
+      - "La StorageClass par défaut"
+      - "Les opérateurs installés"
+      - "Les fenêtres de maintenance et qui valide un changement"
+    bonne: 2
+    explication: "Le cluster dit ce qu'il a. Il ne dit pas la politique de sécurité, la procédure de changement ni qui a le droit de quoi : ça se demande."
+---
+
+<Idee>
+Avant de promettre une installation, on fait la **visite technique** du cluster : une quinzaine de questions, presque toutes avec une commande qui y répond. Chaque différence trouvée devient **une brique de values**.
+</Idee>
+
+<Analogie>
+Avant le mariage, le traiteur **visite la salle** : la cuisine, les prises, la chambre froide, l'accès camion, le règlement. Il en tire une **fiche salle** qu'il ajoute à sa commande. Même type de salle, même fiche, d'un client à l'autre.
+</Analogie>
+
+```mermaid
+flowchart TD
+  %% scene: La visite :: Sur le cluster du client, les commandes de découverte : version, distribution, stockage, entrée, opérateurs, droits. :: CL, CL>Q, Q
+  %% scene: Ce qui se demande :: Politique de sécurité, procédure de changement, fenêtres de maintenance : aucune commande ne les donne. :: Q>ASK, ASK
+  %% scene: Les constats :: OpenShift 4.17, air-gapped, des GPU. Chaque constat désigne une brique. :: Q>F, F
+  %% scene: La pile :: Le socle, puis une brique par dimension, puis le fichier du client. Aucune brique sur mesure. :: F>P, P
+  %% scene: Le compte rendu :: Ce qui est fourni, ce qui manque, la pile, et ce qui reste à vérifier, marqué comme tel. :: P>CR, CR
+  CL["<b>Cluster du client</b>"]:::ext --> Q["<b>Visite technique</b><br/>commandes de découverte"]:::moteur
+  Q -.-> ASK["<b>À demander</b><br/>sécurité, changements"]:::ext
+  Q --> F["<b>Constats</b><br/>OpenShift, air-gapped, GPU"]:::regle
+  F --> P["<b>base + openshift + airgap</b><br/>+ gpu + client"]:::regle
+  P --> CR["<b>Compte rendu</b><br/>à vérifier, marqué ✔"]:::cible
+```
+
+## Les questions qui changent tout
+
+| Question | Commande |
+|---|---|
+| Version, distribution ? | `kubectl version`, `kubectl get ns` |
+| Classe par défaut, RWX ? | `kubectl get sc` |
+| Entrée, LoadBalancer ? | `kubectl get ingressclass`, un Service LB de test |
+| Opérateurs et versions ? | `kubectl get crd` |
+| Nœuds, zones, GPU ? | `kubectl get nodes -L topology.kubernetes.io/zone` |
+| Mes droits ? | `kubectl auth can-i --list` |
+| Sortie, proxy, CA ? | un pod de test qui appelle le registre |
+
+## Une brique par différence
+
+Une bonne brique répond à **une** dimension et se combine avec toutes les autres : `gke.yaml` plus `gpu.yaml` plus `airgap.yaml` doit avoir un sens, car un client GKE fermé avec GPU existe. Les quotas et LimitRanges du namespace méritent un coup d'œil : ils refusent des pods ou changent leurs `resources` à ton insu.
+
+<Terrain>
+Le compte rendu de découverte tient en cinq lignes : distribution, ce qui est fourni, ce qui manque, la pile utilisée, ce qui reste **à vérifier**. C'est le format que tu produiras chez chaque client.
+</Terrain>
+
+<Retenir>
+Constater avant de promettre. Le questionnaire se joue en commandes, le reste se demande. Chaque constat choisit une brique, et ce qui n'est pas vérifié est écrit comme tel.
+</Retenir>
